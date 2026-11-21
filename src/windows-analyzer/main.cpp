@@ -732,13 +732,21 @@ namespace sogen
             {
                 backend = backend_from_environment_for(*machine);
             }
-            if (backend == backend_type::v64 && (options.reproducible || options.instruction_precision.value_or(false)))
+            const auto is_v64 = backend == backend_type::v64;
+            if (is_v64 && (options.reproducible || options.instruction_precision.value_or(false)))
             {
                 throw std::invalid_argument("The v64 backend does not support --reproducible or --inst-precision");
             }
+            if (is_v64 && (options.tenet_trace || options.log_first_section_execution || options.instruction_summary ||
+                           options.log_foreign_module_access || options.log_executable_access))
+            {
+                throw std::invalid_argument(
+                    "The v64 backend does not support --tenet-trace, --first-exec, --inst-summary, --foreign or --exec");
+            }
             return {
                 .use_relative_time = options.reproducible,
-                .use_instruction_precision = uses_instruction_precision(options, machine),
+                .use_instruction_precision = !is_v64 && uses_instruction_precision(options, machine),
+                .track_section_first_execution = !is_v64,
                 .intercept_rdtsc = options.native_timing ? std::optional{false} : std::nullopt,
                 // Elsewhere the emulator keeps the page plain where its interrupt thread can keep the time current.
                 .intercept_kusd = (kusd_needs_intercept || backend == backend_type::seccomp) ? std::optional{true} : std::nullopt,
@@ -1032,8 +1040,10 @@ namespace sogen
                 run_mode = "snapshot";
             }
 
+            const auto backend_name = win_emu->emu().get_name();
+            const auto is_v64 = backend_name == "v64";
             context.emit_summary<run_started_event>([&](auto& event) {
-                event.backend_name = win_emu->emu().get_name();
+                event.backend_name = backend_name;
                 event.mode = run_mode;
                 event.application = args.empty() ? std::string{} : std::string(args[0]);
                 event.arguments = std::move(application_args);
@@ -1046,8 +1056,11 @@ namespace sogen
                 tenet_tracer.emplace(*win_emu, "tenet_trace.log");
             }
 
-            register_analysis_callbacks(context);
-            watch_system_objects(context, options.modules, options.verbose_logging, options.concise_logging);
+            register_analysis_callbacks(context, !is_v64);
+            if (!is_v64)
+            {
+                watch_system_objects(context, options.modules, options.verbose_logging, options.concise_logging);
+            }
 
 #if SOGEN_ENABLE_SYMBOLS
             std::optional<symbol_loader> symbols{};
@@ -1063,10 +1076,10 @@ namespace sogen
 #endif
 
             const auto& exe = *win_emu->mod_manager.executable;
-            const auto is_whp = win_emu->emu().get_name() == "Windows Hypervisor Platform";
-            const auto runs_sse4_and_avx = is_whp || win_emu->emu().get_name().starts_with("FEX");
+            const auto is_whp = backend_name == "Windows Hypervisor Platform";
+            const auto runs_sse4_and_avx = is_whp || backend_name.starts_with("FEX");
 
-            if (auto* x64 = dynamic_cast<x86_64_emulator*>(&win_emu->emu()))
+            if (auto* x64 = dynamic_cast<x86_64_emulator*>(&win_emu->emu()); x64 && !is_v64)
             {
                 x64->hook_instruction(x86_hookable_instructions::cpuid, [&](cpu_interface& cpu, uint64_t) {
                     return win_emu->dispatch_on_cpu(cpu, [&] {
@@ -1307,7 +1320,7 @@ namespace sogen
                          "Report Vulkan features DXVK requires even if the GPU lacks them (e.g. Mali)");
             app.add_flag("--elevated", options.elevated, "Run the process with an elevated administrator token");
             app.add_flag("--inst-precision,!--no-inst-precision", options.instruction_precision,
-                         "Enable or disable per-instruction precision (default: on, off on HVF unless --reproducible)");
+                         "Enable or disable per-instruction precision (default: on, off on HVF unless --reproducible; unsupported on v64)");
             app.add_flag("--call-count", options.prepend_call_count, "Prefix function and syscall lines with a traced-call count");
 #ifndef OS_EMSCRIPTEN
             app.add_flag("--trace-children", options.trace_children, "Run managed child processes in the analyzer with tracing enabled");

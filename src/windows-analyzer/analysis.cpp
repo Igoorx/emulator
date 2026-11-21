@@ -871,8 +871,6 @@ namespace sogen
 
         void watch_import_table(analysis_context& c)
         {
-            c.win_emu->setup_process_if_necessary();
-
             const auto& import_list = c.win_emu->mod_manager.executable->imports;
             if (import_list.empty())
             {
@@ -990,7 +988,7 @@ namespace sogen
         }
     }
 
-    void register_analysis_callbacks(analysis_context& c)
+    void register_analysis_callbacks(analysis_context& c, const bool track_import_access)
     {
         auto& cb = c.win_emu->callbacks;
 
@@ -1021,7 +1019,11 @@ namespace sogen
         cb.on_socket_activity = make_callback(c, handle_socket_activity);
         cb.on_fast_fail = make_callback(c, handle_fast_fail);
 
-        watch_import_table(c);
+        c.win_emu->setup_process_if_necessary();
+        if (track_import_access)
+        {
+            watch_import_table(c);
+        }
     }
 
     std::optional<mapped_module*> get_module_if_interesting(module_manager& manager, const string_set& modules, const uint64_t address)

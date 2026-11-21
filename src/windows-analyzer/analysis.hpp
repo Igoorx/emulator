@@ -129,7 +129,7 @@ namespace sogen
         }
     };
 
-    void register_analysis_callbacks(analysis_context& c);
+    void register_analysis_callbacks(analysis_context& c, bool track_import_access);
     std::optional<mapped_module*> get_module_if_interesting(module_manager& manager, const string_set& modules, uint64_t address);
 
 } // namespace sogen
