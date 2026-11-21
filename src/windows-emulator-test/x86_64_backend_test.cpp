@@ -78,6 +78,57 @@ namespace sogen::test
         };
     }
 
+#if defined(SOGEN_ENABLE_V64)
+    TEST(V64BackendTest, OptInFactoryRunsX64CodeAndRejectsUnsupportedCounts)
+    {
+        EXPECT_THROW(create_x86_64_emulator(backend_type::v64, 0), std::invalid_argument);
+        EXPECT_THROW(create_x86_64_emulator(backend_type::v64, 2), std::invalid_argument);
+
+        auto machine = create_x86_64_emulator(backend_type::v64);
+        EXPECT_EQ(machine->get_name(), "v64");
+        EXPECT_FALSE(machine->supports_instruction_counting());
+        EXPECT_FALSE(machine->supports_global_memory_execution_hooks());
+        EXPECT_THROW(machine->notify_process_bitness(true), std::runtime_error);
+
+        constexpr uint64_t code = 0x700000000000;
+        constexpr uint64_t gdt = code + 0x1000;
+        memory_manager memory{*machine};
+        ASSERT_TRUE(memory.allocate_memory(code, 0x1000, memory_permission::read_exec));
+        ASSERT_TRUE(memory.allocate_memory(gdt, 0x1000, memory_permission::read_write));
+        machine->write_memory<uint64_t>(gdt + 0x28, 0x00CFF3000000FFFF);
+        machine->load_gdt(gdt, 0x3f);
+        machine->reg<uint16_t>(x86_register::fs, 0x2b);
+        machine->set_segment_base(x86_register::fs, gdt);
+        EXPECT_EQ(machine->reg<uint16_t>(x86_register::fs), 0x2b);
+        EXPECT_EQ(machine->get_segment_base(x86_register::fs), gdt);
+
+        // inc eax; syscall
+        const std::array<uint8_t, 4> code_bytes{0xff, 0xc0, 0x0f, 0x05};
+        machine->write_memory(code, code_bytes);
+        machine->reg(x86_register::rip, code);
+        machine->reg(x86_register::rax, 0xffffffff00000000ull);
+        machine->reg<uint8_t>(x86_register::ah, 0x12);
+        EXPECT_EQ(machine->reg<uint16_t>(x86_register::ax), 0x1200);
+        machine->reg<uint32_t>(x86_register::eax, 7);
+        EXPECT_EQ(machine->reg(x86_register::rax), 7u);
+        EXPECT_THROW(machine->start(2), std::invalid_argument);
+        EXPECT_EQ(machine->read_instruction_pointer(), code);
+
+        machine->start(1);
+        EXPECT_EQ(machine->read_instruction_pointer(), code + 2);
+        EXPECT_EQ(machine->reg(x86_register::rax), 8u);
+        auto* hook = machine->hook_instruction(x86_hookable_instructions::syscall, [&] {
+            machine->reg(x86_register::rax, 42);
+            machine->stop();
+            return instruction_hook_continuation::skip_instruction;
+        });
+        machine->start();
+        EXPECT_EQ(machine->read_instruction_pointer(), code + 4);
+        EXPECT_EQ(machine->reg(x86_register::rax), 42u);
+        machine->delete_hook(hook);
+    }
+#endif
+
     TEST_F(X8664BackendTest, SyscallHookResultsAreVisibleAndExecutionContinuesAfterTheInstruction)
     {
         // mov eax, 0x2C; syscall; mov [rbx], rax; mov eax, 7; syscall

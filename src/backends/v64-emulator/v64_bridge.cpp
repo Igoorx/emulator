@@ -69,6 +69,22 @@ namespace sogen
             return sogenV64.call(handle, cpu => cpu.writeGpr(index, value));
         });
 
+        EM_JS(int, sogen_v64_read_control, (int handle, uint32_t reg, uint64_t* result), {
+            return sogenV64.call(handle, cpu => {
+                const bytes = sogenV64.bytes(result, 8);
+                new DataView(bytes.buffer, bytes.byteOffset, 8).setBigUint64(0, cpu.readControl(reg), true);
+            });
+        });
+
+        EM_JS(int, sogen_v64_write_control, (int handle, uint32_t reg, uint64_t value), {
+            let written;
+            return sogenV64.call(handle, cpu => written = cpu.writeControl(reg, value)) && Number(written);
+        });
+
+        EM_JS(int, sogen_v64_transfer_xmm, (int handle, uint32_t index, const void* buffer, int write), {
+            return sogenV64.call(handle, cpu => cpu.transferXmm(index, sogenV64.bytes(buffer, 16), Boolean(write)));
+        });
+
         EM_JS(int, sogen_v64_set_rip, (int handle, uint64_t rip), {
             return sogenV64.call(handle, cpu => cpu.setRip(rip));
         });
@@ -194,6 +210,28 @@ namespace sogen
     void v64_cpu_bridge::set_rip(const uint64_t rip)
     {
         check_status(sogen_v64_set_rip(this->handle_, rip), "v64 RIP write failed");
+    }
+
+    uint64_t v64_cpu_bridge::read_control(const v64_control reg) const
+    {
+        uint64_t result{};
+        check_status(sogen_v64_read_control(this->handle_, static_cast<uint32_t>(reg), &result), "v64 control read failed");
+        return result;
+    }
+
+    bool v64_cpu_bridge::write_control(const v64_control reg, const uint64_t value)
+    {
+        return sogen_v64_write_control(this->handle_, static_cast<uint32_t>(reg), value) != 0;
+    }
+
+    void v64_cpu_bridge::read_xmm(const uint32_t index, const std::span<std::byte, 16> bytes) const
+    {
+        check_status(sogen_v64_transfer_xmm(this->handle_, index, bytes.data(), 0), "v64 XMM read failed");
+    }
+
+    void v64_cpu_bridge::write_xmm(const uint32_t index, const std::span<const std::byte, 16> bytes)
+    {
+        check_status(sogen_v64_transfer_xmm(this->handle_, index, bytes.data(), 1), "v64 XMM write failed");
     }
 
     std::vector<std::byte> v64_cpu_bridge::save_context() const

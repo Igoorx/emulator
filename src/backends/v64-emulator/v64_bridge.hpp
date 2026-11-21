@@ -16,6 +16,32 @@ namespace sogen
         all = 7,
     };
 
+    enum class v64_control : uint32_t
+    {
+        rip = 0,
+        flags,
+        es,
+        cs,
+        ss,
+        ds,
+        fs,
+        gs,
+        fs_base,
+        gs_base,
+        dr0,
+        dr1,
+        dr2,
+        dr3,
+        dr6 = 16,
+        dr7,
+        mxcsr,
+        gdtr_base,
+        gdtr_limit,
+        tsc,
+        cr2,
+        xcr0,
+    };
+
     enum class v64_exit_reason : uint32_t
     {
         quantum = 1,
@@ -54,6 +80,10 @@ namespace sogen
         uint64_t read_gpr(uint32_t index) const;
         void write_gpr(uint32_t index, uint64_t value);
         void set_rip(uint64_t rip);
+        uint64_t read_control(v64_control reg) const;
+        bool write_control(v64_control reg, uint64_t value);
+        void read_xmm(uint32_t index, std::span<std::byte, 16> bytes) const;
+        void write_xmm(uint32_t index, std::span<const std::byte, 16> bytes);
         std::vector<std::byte> save_context() const;
         bool restore_context(std::span<const std::byte> context);
         v64_exit run(uint32_t budget, bool step = false);

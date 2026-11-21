@@ -12,6 +12,10 @@ target_link_options(v64-bridge INTERFACE
 )
 set_property(TARGET v64-bridge APPEND PROPERTY INTERFACE_LINK_DEPENDS "${v64_preload}")
 
+add_library(v64-emulator STATIC v64_x86_64_emulator.cpp v64_x86_64_emulator.hpp)
+target_include_directories(v64-emulator PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(v64-emulator PUBLIC emulator PRIVATE v64-bridge)
+
 if(SOGEN_EMSCRIPTEN_SUPPORT_NODEJS)
   add_executable(v64-bridge-test v64_bridge_test.cpp)
   target_link_libraries(v64-bridge-test PRIVATE v64-bridge)

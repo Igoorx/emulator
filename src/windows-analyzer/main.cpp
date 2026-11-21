@@ -50,7 +50,7 @@ namespace sogen
             static const std::map<std::string, backend_type> backends{
                 {"unicorn", backend_type::unicorn}, {"icicle", backend_type::icicle}, {"whp", backend_type::whp},
                 {"kvm", backend_type::kvm},         {"fex", backend_type::fex},       {"hvf", backend_type::hvf},
-                {"seccomp", backend_type::seccomp},
+                {"seccomp", backend_type::seccomp}, {"v64", backend_type::v64},
             };
             return backends;
         }
@@ -713,7 +713,7 @@ namespace sogen
 
             const auto backend = options.backend ? *options.backend : backend_from_environment_for(*machine);
 
-            return backend != backend_type::hvf;
+            return backend != backend_type::hvf && backend != backend_type::v64;
         }
 
 #ifdef __APPLE__
@@ -731,6 +731,10 @@ namespace sogen
             if (!backend && machine)
             {
                 backend = backend_from_environment_for(*machine);
+            }
+            if (backend == backend_type::v64 && (options.reproducible || options.instruction_precision.value_or(false)))
+            {
+                throw std::invalid_argument("The v64 backend does not support --reproducible or --inst-precision");
             }
             return {
                 .use_relative_time = options.reproducible,
@@ -1368,8 +1372,9 @@ namespace sogen
                 ->check(CLI::IsMember({"offline", "live"}));
 
             std::string backend_name{};
-            app.add_option("--backend", backend_name, "Select CPU backend: unicorn, icicle, whp, kvm, fex, hvf or seccomp (overrides env)")
-                ->check(CLI::IsMember({"unicorn", "icicle", "whp", "kvm", "fex", "hvf", "seccomp"}));
+            app.add_option("--backend", backend_name,
+                           "Select CPU backend: unicorn, icicle, whp, kvm, fex, hvf, seccomp or v64 (overrides env)")
+                ->check(CLI::IsMember({"unicorn", "icicle", "whp", "kvm", "fex", "hvf", "seccomp", "v64"}));
 
             std::vector<std::string> tracked_modules{};
             app.add_option("-m,--module", tracked_modules, "Specify module(s) to track")->allow_extra_args(false);

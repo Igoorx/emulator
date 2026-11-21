@@ -15,6 +15,7 @@ namespace sogen::py
             .value("fex", backend_type::fex)
             .value("hvf", backend_type::hvf)
             .value("seccomp", backend_type::seccomp)
+            .value("v64", backend_type::v64)
             .export_values();
 
         nb::enum_<memory_permission>(m, "MemoryPermission")

@@ -11,6 +11,10 @@
 #include <unicorn_arm64_emulator.hpp>
 #endif
 
+#if defined(SOGEN_ENABLE_V64)
+#include <v64_x86_64_emulator.hpp>
+#endif
+
 #if SOGEN_ENABLE_RUST_CODE
 #include <icicle_x86_64_emulator.hpp>
 #endif
@@ -57,6 +61,17 @@ namespace sogen
                 // icicle does not support automatic cross-architecture conversion from x64 to x86.
                 // therefore WOW64 programs are naturally not supported to run.
                 return icicle::create_x86_64_emulator();
+#endif
+
+            case backend_type::v64:
+#if defined(SOGEN_ENABLE_V64)
+                if (vcpu_count != 1)
+                {
+                    throw std::invalid_argument("v64 requires exactly one vCPU");
+                }
+                return v64::create_x86_64_emulator();
+#else
+                throw std::runtime_error("The v64 backend requires an Emscripten build with SOGEN_ENABLE_V64");
 #endif
 
             case backend_type::whp:
@@ -208,6 +223,11 @@ namespace sogen
 #if defined(_M_ARM64) && !SOGEN_ENABLE_RUST_CODE
         throw std::runtime_error("No x86-64 guest backend is available in this Windows ARM64 build");
 #else
+        const auto* v64_env = getenv("EMULATOR_V64");
+        if (v64_env && (v64_env == "1"sv || v64_env == "true"sv))
+        {
+            return backend_type::v64;
+        }
         auto backend = backend_type::unicorn;
 
         {
