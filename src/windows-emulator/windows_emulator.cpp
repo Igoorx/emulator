@@ -933,6 +933,7 @@ namespace sogen
               this->process_manager_),
           use_relative_time_(settings.use_relative_time),
           instruction_precision_(runs_with_instruction_precision(settings, *this->emu_)),
+          track_section_first_execution_(settings.track_section_first_execution),
           intercept_rdtsc_(settings.intercept_rdtsc.value_or(this->emu_->supports_timestamp_counter_interception())),
           keep_guest_time_across_snapshots_(settings.keep_guest_time_across_snapshots),
           spoof_gpu_features_(settings.spoof_gpu_features),
@@ -1412,7 +1413,7 @@ namespace sogen
         thread.previous_ip = thread.current_ip;
         thread.current_ip = vcpu.cpu.read_instruction_pointer();
 
-        if (!this->uses_section_first_execution_hooks())
+        if (this->track_section_first_execution_)
         {
             this->track_section_first_execution(address);
         }
@@ -1422,7 +1423,7 @@ namespace sogen
 
     bool windows_emulator::uses_section_first_execution_hooks() const
     {
-        return !this->uses_instruction_precision();
+        return this->track_section_first_execution_ && !this->uses_instruction_precision();
     }
 
     void windows_emulator::track_section_first_execution(const uint64_t address)
@@ -2090,10 +2091,14 @@ namespace sogen
             }
         });
 
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        const bool preempt_vcpus = false;
+        const bool refresh_kusd_on_cpu = true;
+#else
         const bool preempt_vcpus = !this->uses_instruction_precision() && this->emu().get_guest_cpu(0).is_stop_thread_safe();
-
-        const bool refresh_kusd = !this->cooperative_scheduling_;
-
+        const bool refresh_kusd_on_cpu = this->cooperative_scheduling_;
+#endif
+        const bool refresh_kusd = !refresh_kusd_on_cpu;
         if (preempt_vcpus || refresh_kusd)
         {
             // Between preemptions, kusd_clock refreshes a plain KUSD
@@ -2199,7 +2204,7 @@ namespace sogen
                 }
             }
 
-            if (this->cooperative_scheduling_)
+            if (refresh_kusd_on_cpu)
             {
                 this->process.kusd.refresh(this->process.current_timer_resolution());
             }

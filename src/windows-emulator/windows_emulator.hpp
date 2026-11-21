@@ -117,6 +117,7 @@ namespace sogen
         bool disable_logging{false};
         bool use_relative_time{false};
         bool use_instruction_precision{true};
+        bool track_section_first_execution{true};
 
         // Timing fidelity vs. speed. With interception on (the default where supported), timestamp-counter reads
         // and KUSER_SHARED_DATA accesses trap through the emulated clock for exact/reproducible timing. Turning
@@ -860,6 +861,7 @@ namespace sogen
 
         bool use_relative_time_{false}; // TODO: Get rid of that
         bool instruction_precision_{true};
+        bool track_section_first_execution_{true};
         bool cooperative_scheduling_{false};
         bool intercept_rdtsc_{true};
         bool keep_guest_time_across_snapshots_{false};
