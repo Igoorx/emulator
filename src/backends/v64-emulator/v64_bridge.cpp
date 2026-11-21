@@ -1,0 +1,232 @@
+#include "v64_bridge.hpp"
+
+#include <emscripten.h>
+#include <stdexcept>
+
+namespace sogen
+{
+    namespace
+    {
+        constexpr size_t max_transfer_length = 1 << 20;
+        static_assert(sizeof(v64_exit) == 40);
+        static_assert(offsetof(v64_exit, rip) == 8);
+        static_assert(offsetof(v64_exit, next_rip) == 16);
+        static_assert(offsetof(v64_exit, address) == 24);
+        static_assert(offsetof(v64_exit, has_error) == 36);
+
+        // clang-format off
+        EM_JS(int, sogen_v64_create, (uint32_t ram_size, int jit), {
+            try {
+                return sogenV64.create(ram_size, jit);
+            }
+            catch (error) {
+                console.error("v64 bridge:", error);
+                return 0;
+            }
+        });
+
+        EM_JS(void, sogen_v64_destroy, (int handle), {
+            sogenV64.call(handle, cpu => cpu.destroy());
+            sogenV64.instances.delete(handle);
+        });
+
+        EM_JS(int, sogen_v64_map, (int handle, uint64_t address, uint64_t length, uint32_t protection), {
+            let mapped;
+            return sogenV64.call(handle, cpu => mapped = cpu.map(address, length, protection)) && Number(mapped);
+        });
+
+        EM_JS(int, sogen_v64_protect, (int handle, uint64_t address, uint64_t length, uint32_t protection), {
+            let changed;
+            return sogenV64.call(handle, cpu => changed = cpu.protect(address, length, protection)) && Number(changed);
+        });
+
+        EM_JS(int, sogen_v64_unmap, (int handle, uint64_t address, uint64_t length), {
+            let unmapped;
+            return sogenV64.call(handle, cpu => unmapped = cpu.unmap(address, length)) && Number(unmapped);
+        });
+
+        EM_JS(int, sogen_v64_read_virtual, (int handle, uint64_t address, void* destination, uint32_t length), {
+            return sogenV64.call(handle, cpu => {
+                const bytes = cpu.readVirtual(BigInt.asUintN(64, address), length);
+                sogenV64.bytes(destination, length).set(bytes);
+            });
+        });
+
+        EM_JS(int, sogen_v64_write_virtual, (int handle, uint64_t address, const void* source, uint32_t length), {
+            return sogenV64.call(handle, cpu => {
+                cpu.writeVirtual(BigInt.asUintN(64, address), sogenV64.bytes(source, length));
+            });
+        });
+
+        EM_JS(int, sogen_v64_read_gpr, (int handle, uint32_t index, uint64_t* result), {
+            return sogenV64.call(handle, cpu => {
+                const bytes = sogenV64.bytes(result, 8);
+                new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setBigUint64(0, cpu.readGpr(index), true);
+            });
+        });
+
+        EM_JS(int, sogen_v64_write_gpr, (int handle, uint32_t index, uint64_t value), {
+            return sogenV64.call(handle, cpu => cpu.writeGpr(index, value));
+        });
+
+        EM_JS(int, sogen_v64_set_rip, (int handle, uint64_t rip), {
+            return sogenV64.call(handle, cpu => cpu.setRip(rip));
+        });
+
+        EM_JS(uint32_t, sogen_v64_context_size, (int handle), {
+            return sogenV64.instances.get(handle).contextSize;
+        });
+
+        EM_JS(int, sogen_v64_save_context, (int handle, void* destination, uint32_t length), {
+            return sogenV64.call(handle, cpu => sogenV64.bytes(destination, length).set(cpu.saveContext()));
+        });
+
+        EM_JS(int, sogen_v64_restore_context, (int handle, const void* source, uint32_t length), {
+            let restored;
+            return sogenV64.call(handle, cpu => restored = cpu.restoreContext(sogenV64.bytes(source, length))) && Number(restored);
+        });
+
+        EM_JS(int, sogen_v64_run, (int handle, uint32_t budget, int step, v64_exit* result), {
+            return sogenV64.call(handle, cpu => {
+                const event = cpu.run(budget >>> 0, Boolean(step));
+                const bytes = sogenV64.bytes(result, 40);
+                const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                view.setUint32(0, event.reason, true);
+                view.setUint32(4, event.vector, true);
+                view.setBigUint64(8, event.rip, true);
+                view.setBigUint64(16, event.nextRip, true);
+                view.setBigUint64(24, event.address, true);
+                view.setUint32(32, event.error ?? 0, true);
+                view.setUint32(36, Number(event.error !== undefined), true);
+            });
+        });
+
+        EM_JS(double, sogen_v64_compiled_instructions, (int handle), {
+            return sogenV64.instances.get(handle).compiledInstructions;
+        });
+
+        EM_ASYNC_JS(int, sogen_v64_drain, (int handle), {
+            try {
+                await sogenV64.instances.get(handle).drainPublications();
+                return 1;
+            }
+            catch (error) {
+                console.error("v64 bridge:", error);
+                return 0;
+            }
+        });
+        // clang-format on
+
+        void check_status(const int status, const char* message)
+        {
+            if (!status)
+            {
+                throw std::runtime_error(message);
+            }
+        }
+
+        uint32_t transfer_length(const size_t length)
+        {
+            if (length > max_transfer_length)
+            {
+                throw std::length_error("v64 virtual memory transfer exceeds the ABI buffer limit");
+            }
+            return static_cast<uint32_t>(length);
+        }
+    }
+
+    v64_cpu_bridge::v64_cpu_bridge(const uint32_t ram_size, const bool jit)
+        : handle_(sogen_v64_create(ram_size, jit))
+    {
+        check_status(this->handle_, "Failed to initialize the v64 CPU");
+    }
+
+    v64_cpu_bridge::~v64_cpu_bridge()
+    {
+        sogen_v64_destroy(this->handle_);
+    }
+
+    bool v64_cpu_bridge::map(const uint64_t address, const uint64_t length, const v64_memory_protection protection)
+    {
+        return sogen_v64_map(this->handle_, address, length, static_cast<uint32_t>(protection)) != 0;
+    }
+
+    bool v64_cpu_bridge::protect(const uint64_t address, const uint64_t length, const v64_memory_protection protection)
+    {
+        return sogen_v64_protect(this->handle_, address, length, static_cast<uint32_t>(protection)) != 0;
+    }
+
+    bool v64_cpu_bridge::unmap(const uint64_t address, const uint64_t length)
+    {
+        return sogen_v64_unmap(this->handle_, address, length) != 0;
+    }
+
+    void v64_cpu_bridge::read_virtual(const uint64_t address, const std::span<std::byte> destination) const
+    {
+        if (!destination.empty())
+        {
+            check_status(sogen_v64_read_virtual(this->handle_, address, destination.data(), transfer_length(destination.size())),
+                         "v64 virtual read failed");
+        }
+    }
+
+    void v64_cpu_bridge::write_virtual(const uint64_t address, const std::span<const std::byte> source)
+    {
+        if (!source.empty())
+        {
+            check_status(sogen_v64_write_virtual(this->handle_, address, source.data(), transfer_length(source.size())),
+                         "v64 virtual write failed");
+        }
+    }
+
+    uint64_t v64_cpu_bridge::read_gpr(const uint32_t index) const
+    {
+        uint64_t result{};
+        check_status(sogen_v64_read_gpr(this->handle_, index, &result), "v64 register read failed");
+        return result;
+    }
+
+    void v64_cpu_bridge::write_gpr(const uint32_t index, const uint64_t value)
+    {
+        check_status(sogen_v64_write_gpr(this->handle_, index, value), "v64 register write failed");
+    }
+
+    void v64_cpu_bridge::set_rip(const uint64_t rip)
+    {
+        check_status(sogen_v64_set_rip(this->handle_, rip), "v64 RIP write failed");
+    }
+
+    std::vector<std::byte> v64_cpu_bridge::save_context() const
+    {
+        const auto length = sogen_v64_context_size(this->handle_);
+        std::vector<std::byte> context(length);
+        check_status(sogen_v64_save_context(this->handle_, context.data(), length), "v64 context capture failed");
+        return context;
+    }
+
+    bool v64_cpu_bridge::restore_context(const std::span<const std::byte> context)
+    {
+        if (context.size() != sogen_v64_context_size(this->handle_))
+        {
+            return false;
+        }
+        return sogen_v64_restore_context(this->handle_, context.data(), static_cast<uint32_t>(context.size())) != 0;
+    }
+
+    v64_exit v64_cpu_bridge::run(const uint32_t budget, const bool step)
+    {
+        v64_exit result{};
+        check_status(sogen_v64_run(this->handle_, budget, step, &result), "v64 execution failed");
+        return result;
+    }
+
+    void v64_cpu_bridge::drain_publications()
+    {
+        check_status(sogen_v64_drain(this->handle_), "v64 JIT publication failed");
+    }
+
+    double v64_cpu_bridge::compiled_instructions() const
+    {
+        return sogen_v64_compiled_instructions(this->handle_);
+    }
+}

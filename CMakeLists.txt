@@ -9,6 +9,7 @@ option(SOGEN_ENABLE_CLANG_TIDY "Enable clang-tidy checks" OFF)
 option(SOGEN_ENABLE_LTO "Enable interprocedural optimization (LTO/IPO)" OFF)
 option(SOGEN_ENABLE_RUST_CODE "Enable code parts written in rust" ON)
 option(SOGEN_ENABLE_SYMBOLS "Enable PDB and MAP symbol support" ON)
+option(SOGEN_ENABLE_V64 "Build the experimental v64 CPU bridge for Emscripten" OFF)
 option(SOGEN_ENABLE_REFLECTION "Enable reflection using the reflect library" ON)
 option(SOGEN_ENABLE_SCCACHE "Cache compilations with sccache when it is installed" ON)
 option(SOGEN_ENABLE_SDL3 "Enable SDL3 host UI and audio backends" ON)
@@ -47,6 +48,10 @@ set(ENV{ARCHFLAGS} "nope")
 ##########################################
 
 project(sogen LANGUAGES C CXX)
+
+if(SOGEN_ENABLE_V64 AND NOT EMSCRIPTEN)
+  message(FATAL_ERROR "SOGEN_ENABLE_V64 requires the Emscripten toolchain")
+endif()
 
 set(SOGEN_SECCOMP_SUPPORTED OFF)
 if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")

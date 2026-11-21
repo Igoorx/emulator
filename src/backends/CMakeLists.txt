@@ -34,3 +34,7 @@ if (SOGEN_ENABLE_HVF)
     add_subdirectory(hvf-arm64-emulator)
   endif()
 endif()
+
+if(SOGEN_ENABLE_V64)
+  add_subdirectory(v64-emulator)
+endif()
