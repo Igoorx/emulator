@@ -5,6 +5,7 @@ sogen_add_v64_cpu("${ARTIFACT_DIRECTORY}")
 add_library(v64-bridge STATIC v64_bridge.cpp v64_bridge.hpp)
 add_dependencies(v64-bridge v64-cpu-assets)
 target_include_directories(v64-bridge PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(v64-bridge PUBLIC emulator)
 set(v64_preload "${CMAKE_CURRENT_SOURCE_DIR}/v64_pre.js")
 target_link_options(v64-bridge INTERFACE
   "SHELL:--pre-js '${v64_preload}'"

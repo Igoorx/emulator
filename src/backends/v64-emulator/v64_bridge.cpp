@@ -1,10 +1,16 @@
 #include "v64_bridge.hpp"
 
+#include <algorithm>
 #include <emscripten.h>
 #include <stdexcept>
 
 namespace sogen
 {
+    extern "C" EMSCRIPTEN_KEEPALIVE int sogen_v64_access_mmio(v64_cpu_bridge* cpu, uint64_t address, uint32_t length, int write)
+    {
+        return cpu->access_mmio(address, length, write != 0);
+    }
+
     namespace
     {
         constexpr size_t max_transfer_length = 1 << 20;
@@ -15,9 +21,9 @@ namespace sogen
         static_assert(offsetof(v64_exit, has_error) == 36);
 
         // clang-format off
-        EM_JS(int, sogen_v64_create, (uint32_t ram_size, int jit), {
+        EM_JS(int, sogen_v64_create, (uint32_t ram_size, int jit, v64_cpu_bridge* bridge, void* buffer), {
             try {
-                return sogenV64.create(ram_size, jit);
+                return sogenV64.create(ram_size, jit, bridge, buffer);
             }
             catch (error) {
                 console.error("v64 bridge:", error);
@@ -33,6 +39,11 @@ namespace sogen
         EM_JS(int, sogen_v64_map, (int handle, uint64_t address, uint64_t length, uint32_t protection), {
             let mapped;
             return sogenV64.call(handle, cpu => mapped = cpu.map(address, length, protection)) && Number(mapped);
+        });
+
+        EM_JS(int, sogen_v64_map_mmio, (int handle, uint64_t address, uint64_t length), {
+            let mapped;
+            return sogenV64.call(handle, cpu => mapped = cpu.mapMmio(address, length)) && Number(mapped);
         });
 
         EM_JS(int, sogen_v64_protect, (int handle, uint64_t address, uint64_t length, uint32_t protection), {
@@ -164,7 +175,7 @@ namespace sogen
     }
 
     v64_cpu_bridge::v64_cpu_bridge(const uint32_t ram_size, const bool jit)
-        : handle_(sogen_v64_create(ram_size, jit))
+        : handle_(sogen_v64_create(ram_size, jit, this, mmio_buffer_.data()))
     {
         check_status(this->handle_, "Failed to initialize the v64 CPU");
     }
@@ -179,6 +190,55 @@ namespace sogen
         return sogen_v64_map(this->handle_, address, length, static_cast<uint32_t>(protection)) != 0;
     }
 
+    bool v64_cpu_bridge::map_mmio(const uint64_t address, const uint64_t length, mmio_read_callback read, mmio_write_callback write)
+    {
+        if (length == 0 || (address | length) % page_size != 0 || length - 1 > UINT64_MAX - address || !read || !write)
+        {
+            return false;
+        }
+
+        const auto region = std::make_shared<mmio_region>(mmio_region{address, std::move(read), std::move(write)});
+        decltype(mmio_pages_) pages;
+        for (uint64_t offset = 0; offset < length; offset += page_size)
+        {
+            pages.emplace(address + offset, region);
+        }
+        if (!sogen_v64_map_mmio(this->handle_, address, length))
+        {
+            return false;
+        }
+        mmio_pages_.merge(pages);
+        return true;
+    }
+
+    bool v64_cpu_bridge::access_mmio(const uint64_t address, const uint32_t length, const bool write) noexcept
+    {
+        const auto page = address & ~(page_size - 1);
+        const auto entry = mmio_pages_.find(page);
+        if (entry == mmio_pages_.end() || length == 0 || length > page_size - (address - page))
+        {
+            return false;
+        }
+        const auto& region = *entry->second;
+        try
+        {
+            if (write)
+            {
+                region.write(address - region.base, mmio_buffer_.data(), length);
+            }
+            else
+            {
+                std::fill_n(mmio_buffer_.data(), length, std::byte{});
+                region.read(address - region.base, mmio_buffer_.data(), length);
+            }
+            return true;
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
     bool v64_cpu_bridge::protect(const uint64_t address, const uint64_t length, const v64_memory_protection protection)
     {
         return sogen_v64_protect(this->handle_, address, length, static_cast<uint32_t>(protection)) != 0;
@@ -186,7 +246,18 @@ namespace sogen
 
     bool v64_cpu_bridge::unmap(const uint64_t address, const uint64_t length)
     {
-        return sogen_v64_unmap(this->handle_, address, length) != 0;
+        if (!sogen_v64_unmap(this->handle_, address, length))
+        {
+            return false;
+        }
+        auto first = mmio_pages_.lower_bound(address);
+        auto last = first;
+        while (last != mmio_pages_.end() && last->first - address < length)
+        {
+            ++last;
+        }
+        mmio_pages_.erase(first, last);
+        return true;
     }
 
     void v64_cpu_bridge::read_virtual(const uint64_t address, const std::span<std::byte> destination) const

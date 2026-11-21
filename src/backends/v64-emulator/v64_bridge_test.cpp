@@ -1,6 +1,7 @@
 #include "v64_bridge.hpp"
 
 #include <array>
+#include <cstring>
 #include <stdexcept>
 
 namespace
@@ -12,10 +13,60 @@ namespace
             throw std::runtime_error(message);
         }
     }
+
+    void test_mmio()
+    {
+        constexpr uint64_t kusd = 0x7ffe0000;
+        constexpr uint64_t code = 0x100000;
+        constexpr uint64_t field_offset = 0x260;
+        constexpr uint32_t value = 0x11223344;
+        constexpr std::array<uint8_t, 9> program{0xa1, 0x60, 0x02, 0xfe, 0x7f, 0, 0, 0, 0};
+        sogen::v64_cpu_bridge cpu;
+        size_t reads{};
+        size_t writes{};
+        bool fail_read{};
+        expect(cpu.map_mmio(
+                   kusd, 4096,
+                   [&](uint64_t offset, void* destination, size_t size) {
+                       expect(offset == field_offset && size == sizeof(value), "MMIO read offset or width changed");
+                       if (fail_read)
+                       {
+                           throw std::runtime_error("device read failed");
+                       }
+                       ++reads;
+                       std::memcpy(destination, &value, sizeof(value));
+                   },
+                   [&](uint64_t offset, const void* source, size_t size) {
+                       expect(offset == field_offset && size == sizeof(value), "MMIO write offset or width changed");
+                       expect(std::memcmp(source, &value, sizeof(value)) == 0, "MMIO write bytes changed");
+                       ++writes;
+                   }),
+               "could not map MMIO page");
+        expect(cpu.map(code, 4096, sogen::v64_memory_protection::read_exec), "could not map code for MMIO test");
+        cpu.write_virtual(code, std::as_bytes(std::span(program)));
+        cpu.set_rip(code);
+        expect(cpu.run(1, true).reason == sogen::v64_exit_reason::step, "MMIO load did not retire");
+        expect(cpu.read_gpr(0) == value && reads == 1, "MMIO read did not complete in the guest instruction");
+
+        uint32_t observed{};
+        cpu.read_virtual(kusd + field_offset, std::as_writable_bytes(std::span(&observed, 1)));
+        cpu.write_virtual(kusd + field_offset, std::as_bytes(std::span(&observed, 1)));
+        expect(observed == value && reads == 2 && writes == 1, "host copies bypassed MMIO callbacks");
+
+        fail_read = true;
+        cpu.set_rip(code);
+        expect(cpu.run(1, true).reason == sogen::v64_exit_reason::mmio_failure, "callback exception was not a backend failure");
+        expect(cpu.unmap(kusd, 4096), "could not unmap MMIO");
+        expect(cpu.map(kusd, 4096, sogen::v64_memory_protection::read_write), "could not replace MMIO with RAM");
+        cpu.set_rip(code);
+        expect(cpu.run(1, true).reason == sogen::v64_exit_reason::step, "RAM remap retained MMIO dispatch");
+        expect(cpu.read_gpr(0) == 0 && reads == 2 && writes == 1, "RAM read visited the old MMIO callbacks");
+    }
 }
 
 int main()
 {
+    test_mmio();
     constexpr uint64_t program = 0x700000000000;
     constexpr uint64_t data = 0x700000001000;
     constexpr uint64_t page = 4096;

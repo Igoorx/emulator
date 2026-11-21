@@ -499,9 +499,9 @@ namespace sogen::v64
                 require(cpu_.protect(address, size, static_cast<v64_memory_protection>(permissions)), "v64 guest protection change failed");
             }
 
-            void map_mmio(uint64_t, size_t, mmio_read_callback, mmio_write_callback) override
+            void map_mmio(const uint64_t address, const size_t size, mmio_read_callback read, mmio_write_callback write) override
             {
-                throw std::runtime_error("v64 MMIO mappings are unavailable");
+                require(cpu_.map_mmio(address, size, std::move(read), std::move(write)), "v64 MMIO mapping failed");
             }
 
             static emulator_hook* unsupported_trace()
@@ -551,6 +551,8 @@ namespace sogen::v64
                     return true;
                 case v64_exit_reason::step:
                     return false;
+                case v64_exit_reason::mmio_failure:
+                    throw std::runtime_error("v64 MMIO callback failed");
                 case v64_exit_reason::syscall:
                     if (const auto entry = find_instruction(x86_hookable_instructions::syscall))
                     {

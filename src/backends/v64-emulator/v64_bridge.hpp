@@ -1,7 +1,12 @@
 #pragma once
 
+#include <memory_interface.hpp>
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -49,6 +54,7 @@ namespace sogen
         fault,
         step,
         trap,
+        mmio_failure,
     };
 
     struct v64_exit
@@ -72,6 +78,7 @@ namespace sogen
         v64_cpu_bridge& operator=(const v64_cpu_bridge&) = delete;
 
         bool map(uint64_t address, uint64_t length, v64_memory_protection protection);
+        bool map_mmio(uint64_t address, uint64_t length, mmio_read_callback read, mmio_write_callback write);
         bool protect(uint64_t address, uint64_t length, v64_memory_protection protection);
         bool unmap(uint64_t address, uint64_t length);
 
@@ -90,8 +97,19 @@ namespace sogen
         void service_quantum();
         void drain_publications();
         double compiled_instructions() const;
+        bool access_mmio(uint64_t address, uint32_t length, bool write) noexcept;
 
       private:
+        struct mmio_region
+        {
+            uint64_t base;
+            mmio_read_callback read;
+            mmio_write_callback write;
+        };
+
+        static constexpr uint64_t page_size = 4096;
+        std::array<std::byte, page_size> mmio_buffer_{};
+        std::map<uint64_t, std::shared_ptr<mmio_region>> mmio_pages_;
         int handle_;
     };
 }

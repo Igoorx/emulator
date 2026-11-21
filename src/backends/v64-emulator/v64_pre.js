@@ -51,14 +51,29 @@ const sogenV64 = {
         return HEAPU8.subarray(offset, offset + length);
     },
 
-    create(ramSize, jit) {
+    create(ramSize, jit, bridge, buffer) {
         if (this.loadError) {
             throw this.loadError;
         }
         if (this.nextHandle > 0x7fffffff) {
             throw new Error("v64 bridge handle space exhausted");
         }
-        const cpu = new this.cpuClass(this.module, { ramSize, jit: Boolean(jit) });
+        const cpu = new this.cpuClass(this.module, {
+            ramSize,
+            jit: Boolean(jit),
+            mmio: (address, bytes, write) => {
+                if (write) {
+                    this.bytes(buffer, bytes.length).set(bytes);
+                }
+                if (!_sogen_v64_access_mmio(bridge, address, bytes.length, Number(write))) {
+                    return false;
+                }
+                if (!write) {
+                    bytes.set(this.bytes(buffer, bytes.length));
+                }
+                return true;
+            },
+        });
         const handle = this.nextHandle++;
         this.instances.set(handle, cpu);
         return handle;
