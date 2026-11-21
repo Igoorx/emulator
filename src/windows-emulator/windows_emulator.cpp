@@ -1653,15 +1653,26 @@ namespace sogen
                 this->on_instruction_execution(vcpu, address); //
             });
         }
-        else if (!this->emu().get_guest_cpu(0).is_stop_thread_safe())
+        else if (auto& cpu = this->emu().get_guest_cpu(0); !cpu.is_stop_thread_safe())
         {
-            // The backend cannot be stopped safely from another thread, so the interrupt thread in start()
-            // is not available for time-slicing. Preempt cooperatively from the CPU thread via a basic-block
-            // hook instead.
-            this->emu().hook_basic_block([&](cpu_interface& cpu, const basic_block& block) {
-                const std::scoped_lock lock(this->kernel_lock_);
-                this->on_basic_block_execution(this->vcpu(cpu.index()), block); //
-            });
+            this->cooperative_scheduling_ =
+                this->vcpu_count_ == 1 && cpu.try_set_cooperative_yield_callback([this](cpu_interface& yielding_cpu) {
+                    const std::scoped_lock lock(this->kernel_lock_);
+                    if (this->should_stop)
+                    {
+                        yielding_cpu.stop();
+                        return;
+                    }
+                    this->yield_thread(this->vcpu(yielding_cpu.index()));
+                });
+
+            if (!this->cooperative_scheduling_)
+            {
+                this->emu().hook_basic_block([this](cpu_interface& block_cpu, const basic_block& block) {
+                    const std::scoped_lock lock(this->kernel_lock_);
+                    this->on_basic_block_execution(this->vcpu(block_cpu.index()), block);
+                });
+            }
         }
     }
 
@@ -2080,13 +2091,17 @@ namespace sogen
         });
 
         const bool preempt_vcpus = !this->uses_instruction_precision() && this->emu().get_guest_cpu(0).is_stop_thread_safe();
-        if (preempt_vcpus)
+
+        const bool refresh_kusd = !this->cooperative_scheduling_;
+
+        if (preempt_vcpus || refresh_kusd)
         {
-            // Between its preemptions the interrupt thread also rewrites a plain KUSD at every clock interval (kusd_clock). The
-            // interval is the timer resolution, read under the lock before the first wait and at each preemption.
-            interrupt_thread = std::thread([&] {
+            // Between preemptions, kusd_clock refreshes a plain KUSD
+            // according to the current timer resolution.
+            interrupt_thread = std::thread([this, &interrupt_clock, preempt_vcpus = preempt_vcpus] {
                 constexpr auto preemption_period = std::chrono::milliseconds(20);
                 auto next_preemption = std::chrono::steady_clock::now() + preemption_period;
+
                 ULONG clock_interval = [this] {
                     const std::scoped_lock kernel_lock(this->kernel_lock_);
                     return this->process.current_timer_resolution();
@@ -2102,23 +2117,22 @@ namespace sogen
                     }
 
                     next_preemption = std::chrono::steady_clock::now() + preemption_period;
-                    this->page_protection_check_due_ = true;
 
-                    // Under the kernel lock so this switch_thread/stop() pair can't straddle a vCPU's
-                    // own scheduling step: perform_thread_switch consumes switch_thread (exchange to
-                    // false) under the lock, and a preemption whose switch request lands before that
-                    // consume while its stop() only lands inside the next quantum surfaces there as a
-                    // stop with no pending switch - the exact shape of a fatal wind-down, tearing the
-                    // whole run off at a random parked rip. Serialized against the scheduler, the pair
-                    // lands either fully before the consume (plain early switch) or fully inside the
-                    // running quantum (ordinary preemption), never split across it.
                     const std::scoped_lock kernel_lock(this->kernel_lock_);
                     clock_interval = this->process.current_timer_resolution();
-                    for (uint32_t i = 0; i < this->vcpu_count_; ++i)
+
+                    if (preempt_vcpus)
                     {
-                        auto& v = this->vcpu(i);
-                        v.switch_thread = true;
-                        v.cpu.stop();
+                        this->page_protection_check_due_ = true;
+
+                        // Serialize the switch_thread/stop() pair against
+                        // the scheduler consuming the switch request.
+                        for (uint32_t i = 0; i < this->vcpu_count_; ++i)
+                        {
+                            auto& v = this->vcpu(i);
+                            v.switch_thread = true;
+                            v.cpu.stop();
+                        }
                     }
                 }
             });
@@ -2172,12 +2186,22 @@ namespace sogen
             this->debugger_.run_pending_tasks(vcpu.cpu.index());
             lock.lock();
 
+            if (this->should_stop)
+            {
+                break;
+            }
+
             if (vcpu.switch_thread || !vcpu.thread().is_thread_ready(*this))
             {
                 if (!this->perform_thread_switch(vcpu, lock))
                 {
                     break;
                 }
+            }
+
+            if (this->cooperative_scheduling_)
+            {
+                this->process.kusd.refresh(this->process.current_timer_resolution());
             }
 
             // Guest code executes with the kernel lock released; hook callbacks

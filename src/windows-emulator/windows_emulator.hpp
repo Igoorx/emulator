@@ -860,6 +860,7 @@ namespace sogen
 
         bool use_relative_time_{false}; // TODO: Get rid of that
         bool instruction_precision_{true};
+        bool cooperative_scheduling_{false};
         bool intercept_rdtsc_{true};
         bool keep_guest_time_across_snapshots_{false};
         bool spoof_gpu_features_{false};

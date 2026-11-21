@@ -121,6 +121,18 @@ namespace sogen
             return sogenV64.instances.get(handle).compiledInstructions;
         });
 
+        EM_ASYNC_JS(int, sogen_v64_service_quantum, (int handle), {
+            try {
+                await sogenV64.yieldToHost();
+                sogenV64.instances.get(handle).checkPublicationError();
+                return 1;
+            }
+            catch (error) {
+                console.error("v64 bridge:", error);
+                return 0;
+            }
+        });
+
         EM_ASYNC_JS(int, sogen_v64_drain, (int handle), {
             try {
                 await sogenV64.instances.get(handle).drainPublications();
@@ -256,6 +268,11 @@ namespace sogen
         v64_exit result{};
         check_status(sogen_v64_run(this->handle_, budget, step, &result), "v64 execution failed");
         return result;
+    }
+
+    void v64_cpu_bridge::service_quantum()
+    {
+        check_status(sogen_v64_service_quantum(this->handle_), "v64 host service failed");
     }
 
     void v64_cpu_bridge::drain_publications()

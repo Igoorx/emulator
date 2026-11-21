@@ -87,6 +87,7 @@ namespace sogen
         std::vector<std::byte> save_context() const;
         bool restore_context(std::span<const std::byte> context);
         v64_exit run(uint32_t budget, bool step = false);
+        void service_quantum();
         void drain_publications();
         double compiled_instructions() const;
 

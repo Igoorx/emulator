@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 namespace sogen
@@ -35,6 +36,14 @@ namespace sogen
         // Hypervisor-backed backends can cancel execution from any thread; the JIT/interpreter
         // backends cannot, so they must be preempted cooperatively from the CPU thread instead.
         virtual bool is_stop_thread_safe() const = 0;
+
+        using cooperative_yield_callback = std::function<void(cpu_interface&)>;
+
+        // Runs on the owning thread between CPU slices. Calling stop() returns control to the scheduler.
+        virtual bool try_set_cooperative_yield_callback(cooperative_yield_callback)
+        {
+            return false;
+        }
     };
 
 } // namespace sogen

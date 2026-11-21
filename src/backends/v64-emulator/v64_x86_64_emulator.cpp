@@ -13,6 +13,7 @@ namespace sogen::v64
     {
         using register_id = x86_register;
         constexpr uint32_t run_budget = 32'768;
+        constexpr uint32_t max_exits_between_yields = 16;
         constexpr size_t transfer_chunk = 1 << 20;
 
         struct gpr_alias
@@ -174,6 +175,12 @@ namespace sogen::v64
                 return false;
             }
 
+            bool try_set_cooperative_yield_callback(cooperative_yield_callback callback) override
+            {
+                cooperative_yield_ = std::move(callback);
+                return true;
+            }
+
             bool supports_global_memory_execution_hooks() const override
             {
                 return false;
@@ -232,14 +239,24 @@ namespace sogen::v64
                 }
                 stopped_ = false;
                 violation_ = false;
+                uint32_t exits_since_yield = 0;
                 do
                 {
                     const auto event = cpu_.run(run_budget, count == 1);
-                    if (!dispatch(event))
+                    if (!dispatch(event) || stopped_ || count == 1)
                     {
                         break;
                     }
-                } while (!stopped_ && count == 0);
+                    if (event.reason == v64_exit_reason::quantum || ++exits_since_yield == max_exits_between_yields)
+                    {
+                        exits_since_yield = 0;
+                        cpu_.service_quantum();
+                        if (!stopped_ && cooperative_yield_)
+                        {
+                            cooperative_yield_(*this);
+                        }
+                    }
+                } while (!stopped_);
             }
 
             size_t read_raw_register(const int id, void* destination, const size_t size) override
@@ -432,12 +449,13 @@ namespace sogen::v64
 
             emulator_hook* hook_basic_block(basic_block_hook_callback) override
             {
-                throw std::runtime_error("v64 Windows cooperative scheduling is pending");
+                return unsupported_trace();
             }
 
           private:
             v64_cpu_bridge cpu_{256u << 20};
             std::unordered_map<emulator_hook*, std::shared_ptr<hook>> hooks_;
+            cooperative_yield_callback cooperative_yield_;
             bool stopped_{};
             bool violation_{};
 
@@ -530,7 +548,6 @@ namespace sogen::v64
                 switch (event.reason)
                 {
                 case v64_exit_reason::quantum:
-                    cpu_.drain_publications();
                     return true;
                 case v64_exit_reason::step:
                     return false;

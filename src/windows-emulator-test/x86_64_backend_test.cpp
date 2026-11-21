@@ -3,6 +3,15 @@
 
 #include <gtest/gtest.h>
 
+#if defined(SOGEN_ENABLE_V64) && defined(SOGEN_EMSCRIPTEN_SUPPORT_NODEJS)
+#include <emscripten.h>
+#include <utils/finally.hpp>
+#include <windows_emulator.hpp>
+
+#include <filesystem>
+#include <random>
+#endif
+
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -127,6 +136,129 @@ namespace sogen::test
         EXPECT_EQ(machine->reg(x86_register::rax), 42u);
         machine->delete_hook(hook);
     }
+
+    TEST(V64BackendTest, RepeatedFaultRestartsServiceSchedulerUntilStopped)
+    {
+        auto machine = create_x86_64_emulator(backend_type::v64);
+        constexpr uint64_t code = 0x700000000000;
+        machine->reg(x86_register::rip, code);
+
+        size_t faults{};
+        size_t yields{};
+        machine->hook_memory_violation([&](cpu_interface&, uint64_t address, size_t, memory_operation op, memory_violation_type type) {
+            EXPECT_EQ(address, code);
+            EXPECT_EQ(op, memory_operation::exec);
+            EXPECT_EQ(type, memory_violation_type::unmapped);
+            ++faults;
+            return memory_violation_continuation::restart;
+        });
+        size_t faults_at_previous_yield{};
+        ASSERT_TRUE(machine->try_set_cooperative_yield_callback([&](cpu_interface& cpu) {
+            EXPECT_GT(faults, faults_at_previous_yield);
+            faults_at_previous_yield = faults;
+            if (++yields == 2)
+            {
+                cpu.stop();
+            }
+        }));
+
+        machine->start(1);
+        EXPECT_EQ(faults, 1u);
+        EXPECT_EQ(yields, 0u);
+        machine->start();
+        EXPECT_EQ(yields, 2u);
+        EXPECT_EQ(machine->read_instruction_pointer(), code);
+    }
+
+#if defined(SOGEN_EMSCRIPTEN_SUPPORT_NODEJS)
+    namespace
+    {
+        EM_JS(void, post_v64_test_host_task, (), {
+            Module.v64TestHostTaskReady = false;
+            setImmediate(function() { Module.v64TestHostTaskReady = true; });
+        });
+
+        EM_JS(bool, v64_test_host_task_ready, (), { return Module.v64TestHostTaskReady; });
+
+        class scheduler_test_ui final : public ui_backend
+        {
+          public:
+            std::function<void()> on_pump;
+
+            void set_event_sink(event_sink) override
+            {
+            }
+
+            void pump_events() override
+            {
+                on_pump();
+            }
+        };
+    }
+
+    TEST(V64BackendTest, WindowsSchedulesCpuBoundThreadsAndServicesPostedStop)
+    {
+        emulator_interfaces interfaces{};
+        auto ui = std::make_unique<scheduler_test_ui>();
+        auto* const pump = ui.get();
+        interfaces.ui = std::move(ui);
+        interfaces.audio = std::make_unique<null_audio_backend>();
+        interfaces.console = std::make_unique<null_console_backend>();
+        const auto root = std::filesystem::temp_directory_path() / ("sogen-v64-scheduler-" + std::to_string(std::random_device{}()));
+        ASSERT_TRUE(std::filesystem::create_directory(root));
+        const auto cleanup = utils::finally([&] {
+            std::error_code error;
+            std::filesystem::remove_all(root, error);
+        });
+        ASSERT_TRUE(std::filesystem::create_directory(root / "filesys"));
+
+        const emulator_settings settings{
+            .disable_logging = true,
+            .intercept_kusd = false,
+            .emulation_root = root,
+            .load_registry = false,
+        };
+        windows_emulator win{create_x86_64_emulator(backend_type::v64), settings, {}, std::move(interfaces)};
+        win.mark_process_setup_completed();
+        auto& vcpu = win.vcpu(0);
+        auto& cpu = vcpu.x64_cpu();
+
+        const auto code = win.memory.allocate_memory(0x1000, memory_permission::read_exec);
+        const auto counters = win.memory.allocate_memory(0x1000, memory_permission::read_write);
+        ASSERT_NE(code, 0u);
+        ASSERT_NE(counters, 0u);
+        // inc qword ptr [rbx]; jmp to start
+        cpu.write_memory(code, std::array<uint8_t, 5>{0x48, 0xff, 0x03, 0xeb, 0xfb});
+
+        const auto add_thread = [&](const uint32_t id, const uint64_t counter) {
+            const auto handle = win.process.threads.store(emulator_thread{win.memory, win.process, code, 0, 0x10000, 0, id, false});
+            auto* thread = win.process.threads.get(handle);
+            thread->setup_done = true;
+            cpu.reg(x86_register::rip, code);
+            cpu.reg(x86_register::rbx, counter);
+            thread->save(cpu);
+            return thread;
+        };
+        auto* const first = add_thread(1, counters);
+        add_thread(2, counters + 8);
+        first->load_registers(cpu);
+        vcpu.set_active_thread(first);
+
+        pump->on_pump = [&] {
+            if (v64_test_host_task_ready() && cpu.read_memory<uint64_t>(counters) && cpu.read_memory<uint64_t>(counters + 8))
+            {
+                win.stop();
+            }
+        };
+        post_v64_test_host_task();
+        win.start();
+
+        EXPECT_GT(cpu.read_memory<uint64_t>(counters), 0u);
+        EXPECT_GT(cpu.read_memory<uint64_t>(counters + 8), 0u);
+        EXPECT_TRUE(v64_test_host_task_ready());
+        EXPECT_EQ(win.get_executed_instructions(), 0u);
+    }
+#endif
 #endif
 
     TEST_F(X8664BackendTest, SyscallHookResultsAreVisibleAndExecutionContinuesAfterTheInstruction)

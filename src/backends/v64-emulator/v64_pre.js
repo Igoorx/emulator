@@ -4,6 +4,18 @@ const sogenV64 = {
     cpuClass: undefined,
     module: undefined,
     loadError: undefined,
+    yieldChannel: undefined,
+
+    yieldToHost() {
+        if (ENVIRONMENT_IS_NODE) {
+            return new Promise(resolve => setImmediate(resolve));
+        }
+        this.yieldChannel ??= new MessageChannel();
+        return new Promise(resolve => {
+            this.yieldChannel.port1.onmessage = () => resolve();
+            this.yieldChannel.port2.postMessage(0);
+        });
+    },
 
     async load() {
         const loaderPath = locateFile("v64-cpu/tools/v64-cpu.mjs");
