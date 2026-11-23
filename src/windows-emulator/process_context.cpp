@@ -2,6 +2,7 @@
 #include "process_context.hpp"
 #include "code_page.hpp"
 
+#include "benchmark.hpp"
 #include "emulator_utils.hpp"
 #include "registry/registry_utils.hpp"
 #include "sxs/activation_context.hpp"
@@ -1985,6 +1986,10 @@ namespace sogen
         }
 
         this->callbacks_->on_thread_create(h, *thr);
+        if (!initial_thread && thr->suspended == 0)
+        {
+            benchmark::guest_thread_became_ready(thr->id);
+        }
         return h;
     }
 
@@ -2068,6 +2073,7 @@ namespace sogen
         }
 
         thread.exit_status = thread_exit_status;
+        benchmark::guest_thread_became_unready(thread.id);
         thread.clear_raw_input();
         for (auto& sent : thread.pending_sent_messages)
         {

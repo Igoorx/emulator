@@ -28,6 +28,8 @@ namespace sogen::benchmark
     void add_syscall(std::string_view name, clock::duration duration);
     void mark_output(std::string_view value);
     void mark_first_frame_presented();
+    void guest_thread_became_ready(uint64_t thread_id);
+    void guest_thread_became_unready(uint64_t thread_id);
     void install_long_run_sample_logger(x86_64_emulator& emu, module_manager& modules, memory_manager& memory, logger& log);
     std::unique_ptr<ui_backend> wrap_ui_backend(std::unique_ptr<ui_backend> inner);
 
@@ -44,6 +46,7 @@ namespace sogen::benchmark
 
       private:
         std::optional<uint64_t> previous_thread_id_{};
+        uint64_t thread_id_{};
     };
 
     class scoped_timer

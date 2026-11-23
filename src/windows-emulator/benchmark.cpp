@@ -57,6 +57,7 @@ namespace sogen::benchmark
         {
             scope,
             output,
+            ready_wait,
         };
 
         struct timeline_event
@@ -220,6 +221,8 @@ namespace sogen::benchmark
             std::array<std::unordered_map<std::string, entry>, 2> phase_syscalls{};
             std::vector<timeline_track> timeline_tracks{};
             std::unordered_map<uint64_t, uint64_t> guest_thread_track_ids{};
+            std::unordered_map<uint64_t, uint64_t> ready_wait_event_ids{};
+            std::unordered_map<uint64_t, uint32_t> running_guest_thread_counts{};
             std::map<std::string, size_t, std::less<>> timeline_name_indices{};
             std::vector<std::string> timeline_names{};
             std::vector<timeline_event> timeline_events{};
@@ -244,21 +247,25 @@ namespace sogen::benchmark
             return index;
         }
 
+        uint64_t guest_thread_track_id(state& s, const uint64_t thread_id)
+        {
+            if (const auto it = s.guest_thread_track_ids.find(thread_id); it != s.guest_thread_track_ids.end())
+            {
+                return it->second;
+            }
+
+            const auto track_id = s.timeline_tracks.size() + 1;
+            s.timeline_tracks.push_back(
+                {.id = track_id, .guest_thread_id = thread_id, .name = "Guest thread " + std::to_string(thread_id)});
+            s.guest_thread_track_ids.emplace(thread_id, track_id);
+            return track_id;
+        }
+
         uint64_t current_timeline_track_id(state& s, timeline_thread_context& thread)
         {
             if (thread.guest_thread_id)
             {
-                if (const auto it = s.guest_thread_track_ids.find(*thread.guest_thread_id); it != s.guest_thread_track_ids.end())
-                {
-                    return it->second;
-                }
-
-                const auto track_id = s.timeline_tracks.size() + 1;
-                s.timeline_tracks.push_back({.id = track_id,
-                                             .guest_thread_id = *thread.guest_thread_id,
-                                             .name = "Guest thread " + std::to_string(*thread.guest_thread_id)});
-                s.guest_thread_track_ids.emplace(*thread.guest_thread_id, track_id);
-                return track_id;
+                return guest_thread_track_id(s, *thread.guest_thread_id);
             }
 
             if (thread.host_track_id == 0)
@@ -270,6 +277,32 @@ namespace sogen::benchmark
             }
 
             return thread.host_track_id;
+        }
+
+        void finish_ready_wait(state& s, const uint64_t thread_id, const clock::time_point end, const bool completed)
+        {
+            const auto it = s.ready_wait_event_ids.find(thread_id);
+            if (it == s.ready_wait_event_ids.end())
+            {
+                return;
+            }
+
+            auto& event = s.timeline_events[it->second - 1];
+            event.duration = end - s.start - event.start;
+            event.completed = completed;
+            s.ready_wait_event_ids.erase(it);
+        }
+
+        void begin_ready_wait(state& s, const uint64_t thread_id, const clock::time_point start)
+        {
+            const auto event_id = s.timeline_events.size() + 1;
+            s.timeline_events.push_back({.id = event_id,
+                                         .track_id = guest_thread_track_id(s, thread_id),
+                                         .name_index = intern_timeline_name(s, "Ready to run"),
+                                         .event_phase = s.current_phase,
+                                         .start = start - s.start,
+                                         .kind = timeline_event_kind::ready_wait});
+            s.ready_wait_event_ids.emplace(thread_id, event_id);
         }
 
         timeline_scope begin_timeline_event(const std::string_view name, const clock::time_point start)
@@ -488,7 +521,10 @@ namespace sogen::benchmark
                 file << ',' << phase_title(event.event_phase) << ','
                      << std::chrono::duration_cast<std::chrono::nanoseconds>(event.start).count() << ','
                      << std::chrono::duration_cast<std::chrono::nanoseconds>(event.duration).count() << ',' << event.completed << ','
-                     << (event.kind == timeline_event_kind::output ? "output" : "scope") << ',';
+                     << (event.kind == timeline_event_kind::output       ? "output"
+                         : event.kind == timeline_event_kind::ready_wait ? "ready_wait"
+                                                                         : "scope")
+                     << ',';
                 write_csv_field(file, names[event.name_index]);
                 file << '\n';
             }
@@ -530,6 +566,13 @@ namespace sogen::benchmark
                     }
                     first_frame_presented = s.first_frame_presented;
                     first_frame_time = s.first_frame_time;
+                    const auto capture_end = clock::now();
+                    for (const auto& [thread_id, event_id] : s.ready_wait_event_ids)
+                    {
+                        (void)thread_id;
+                        auto& event = s.timeline_events[event_id - 1];
+                        event.duration = capture_end - s.start - event.start;
+                    }
                     timeline_tracks = s.timeline_tracks;
                     timeline_names = s.timeline_names;
                     timeline_events = s.timeline_events;
@@ -690,14 +733,49 @@ namespace sogen::benchmark
         s.current_phase = phase::after_first_frame;
     }
 
-    guest_thread_scope::guest_thread_scope(const uint64_t thread_id)
-        : previous_thread_id_(current_timeline_thread.guest_thread_id)
+    void guest_thread_became_ready(const uint64_t thread_id)
     {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        if (s.running_guest_thread_counts.contains(thread_id) || s.ready_wait_event_ids.contains(thread_id))
+        {
+            return;
+        }
+
+        begin_ready_wait(s, thread_id, clock::now());
+    }
+
+    void guest_thread_became_unready(const uint64_t thread_id)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        finish_ready_wait(s, thread_id, clock::now(), true);
+    }
+
+    guest_thread_scope::guest_thread_scope(const uint64_t thread_id)
+        : previous_thread_id_(current_timeline_thread.guest_thread_id),
+          thread_id_(thread_id)
+    {
+        auto& s = benchmark_state();
+        {
+            std::lock_guard lock{s.mutex};
+            finish_ready_wait(s, thread_id, clock::now(), true);
+            ++s.running_guest_thread_counts[thread_id];
+        }
         current_timeline_thread.guest_thread_id = thread_id;
     }
 
     guest_thread_scope::~guest_thread_scope()
     {
+        auto& s = benchmark_state();
+        {
+            std::lock_guard lock{s.mutex};
+            const auto it = s.running_guest_thread_counts.find(this->thread_id_);
+            if (it != s.running_guest_thread_counts.end() && --it->second == 0)
+            {
+                s.running_guest_thread_counts.erase(it);
+            }
+        }
         current_timeline_thread.guest_thread_id = this->previous_thread_id_;
     }
 

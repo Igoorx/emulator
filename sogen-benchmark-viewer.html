@@ -710,6 +710,16 @@
             pointer-events: none;
         }
 
+        .timeline-ready-wait {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            z-index: 0;
+            min-width: 1px;
+            background: rgba(255, 190, 70, 0.16);
+            cursor: help;
+        }
+
         .timeline-event {
             position: absolute;
             z-index: 1;
@@ -1459,6 +1469,70 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
             return depthCache.get(event.id) || 0;
         }
 
+        function timelineReadyWaitHighlights(tracks, range) {
+            const boundaries = [];
+            for (const track of tracks) {
+                for (const event of track.events) {
+                    if (event.kind === "ready_wait") {
+                        const startMs = Math.max(range.startMs, event.startMs);
+                        const endMs = Math.min(range.endMs, event.startMs + event.durationMs);
+                        if (endMs > startMs) {
+                            boundaries.push({ timeMs: startMs, isStart: true, kind: "ready", trackId: track.id, event });
+                            boundaries.push({ timeMs: endMs, isStart: false, kind: "ready", trackId: track.id, event });
+                        }
+                    } else if (event.kind === "scope" && track.guestThreadId !== null && event.name === "backend.emu.start") {
+                        const startMs = Math.max(range.startMs, event.startMs);
+                        const endMs = Math.min(range.endMs, event.startMs + event.durationMs);
+                        if (endMs > startMs) {
+                            boundaries.push({ timeMs: startMs, isStart: true, kind: "running", trackId: track.id });
+                            boundaries.push({ timeMs: endMs, isStart: false, kind: "running", trackId: track.id });
+                        }
+                    }
+                }
+            }
+
+            boundaries.sort((left, right) => left.timeMs - right.timeMs);
+            const activeReadyEvents = new Map();
+            const activeRunningTracks = new Map();
+            const highlights = new Map();
+            let previousTimeMs = boundaries[0]?.timeMs || 0;
+            let index = 0;
+
+            while (index < boundaries.length) {
+                const timeMs = boundaries[index].timeMs;
+                if (timeMs > previousTimeMs && activeRunningTracks.size) {
+                    for (const event of activeReadyEvents.values()) {
+                        if (activeRunningTracks.has(event.trackId)) continue;
+                        const intervals = highlights.get(event.trackId) || [];
+                        const previous = intervals[intervals.length - 1];
+                        if (previous && previous.event.id === event.id && previous.endMs === previousTimeMs) {
+                            previous.endMs = timeMs;
+                        } else {
+                            intervals.push({ event, startMs: previousTimeMs, endMs: timeMs });
+                        }
+                        highlights.set(event.trackId, intervals);
+                    }
+                }
+
+                while (index < boundaries.length && boundaries[index].timeMs === timeMs) {
+                    const boundary = boundaries[index];
+                    if (boundary.kind === "ready") {
+                        if (boundary.isStart) activeReadyEvents.set(boundary.event.id, boundary.event);
+                        else activeReadyEvents.delete(boundary.event.id);
+                    } else {
+                        const count = activeRunningTracks.get(boundary.trackId) || 0;
+                        if (boundary.isStart) activeRunningTracks.set(boundary.trackId, count + 1);
+                        else if (count <= 1) activeRunningTracks.delete(boundary.trackId);
+                        else activeRunningTracks.set(boundary.trackId, count - 1);
+                    }
+                    index += 1;
+                }
+                previousTimeMs = timeMs;
+            }
+
+            return highlights;
+        }
+
         function timelineTickStep(scale, durationMs) {
             const ideal = Math.max(0.001, 100 / scale);
             const power = 10 ** Math.floor(Math.log10(ideal));
@@ -1546,6 +1620,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
                 }));
 
             const depthCache = new Map();
+            const readyWaitHighlights = timelineReadyWaitHighlights(tracks, range);
             const ticks = [range.startMs];
             let tickMs = Math.ceil(range.startMs / tickStepMs) * tickStepMs;
             for (let count = 0; tickMs < range.endMs && count < 1800; count += 1, tickMs += tickStepMs) {
@@ -1571,12 +1646,24 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
 
             const rows = tracks.map((track, trackIndex) => {
                 track.events.sort((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id));
-                const scopeEvents = track.events.filter((event) => event.kind !== "output");
+                const scopeEvents = track.events.filter((event) => event.kind !== "output" && event.kind !== "ready_wait");
                 let laneCount = 1;
                 for (const event of scopeEvents) {
                     laneCount = Math.max(laneCount, timelineDepth(event, allEventsById, depthCache) + 1);
                 }
                 const trackHeight = laneCount * 28 + 6;
+                const readyWaitBars = (readyWaitHighlights.get(track.id) || []).map(({ event, startMs, endMs }) => {
+                    const left = Math.max(0, (startMs - range.startMs) * effectiveScale);
+                    const width = Math.max(1, (endMs - startMs) * effectiveScale);
+                    const title = [
+                        "Ready to run while another guest thread executes",
+                        track.name,
+                        `Ready wait: ${formatMs(event.durationMs)}`,
+                        `Concurrent execution: ${formatMs(endMs - startMs)}`,
+                        event.complete ? "Ready interval ended before capture" : "Still ready when captured",
+                    ].join("\n");
+                    return `<div class="timeline-ready-wait" title="${escapeHtml(title)}" style="left:${left}px;width:${width}px"></div>`;
+                }).join("");
                 const narrowEventGroups = new Map();
                 const eventBarHtml = [];
                 for (const event of scopeEvents) {
@@ -1656,7 +1743,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
                         <span class="timeline-track-name">${escapeHtml(track.name)}</span>
                         <span class="timeline-track-count">${integerFormat.format(track.events.length)}</span>
                     </div>
-                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${trackMilestone}${eventBars}</div>`;
+                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${trackMilestone}${readyWaitBars}${eventBars}</div>`;
             }).join("");
 
             canvas.innerHTML = `<div class="timeline-ruler-label">Tracks</div>

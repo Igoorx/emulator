@@ -1,4 +1,5 @@
 #include "../std_include.hpp"
+#include "../benchmark.hpp"
 #include "../emulated_display_adapter.hpp"
 #include "../emulator_utils.hpp"
 #include "../keyboard_layout.hpp"
@@ -5137,6 +5138,17 @@ namespace sogen
                                                                  .w_param = w_param,
                                                                  .l_param = l_param,
                                                                  .ansi = ansi});
+                        if (target->current_sent_message_wait())
+                        {
+                            if (target->is_runnable_without_wait())
+                            {
+                                benchmark::guest_thread_became_ready(target->id);
+                            }
+                            else
+                            {
+                                benchmark::guest_thread_became_unready(target->id);
+                            }
+                        }
                         target->mark_queue_status_changed(QS_SENDMESSAGE);
                         c.win_emu.wake_idle_vcpu();
                         c.win_emu.yield_thread(c.vcpu, false);

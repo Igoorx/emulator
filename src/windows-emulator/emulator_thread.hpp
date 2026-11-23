@@ -775,6 +775,26 @@ namespace sogen
 
         bool is_terminated() const;
 
+        bool has_pending_wait() const
+        {
+            if (const auto* wait = this->current_sent_message_wait();
+                wait && !wait->result.has_value() && this->pending_sent_messages.empty())
+            {
+                return true;
+            }
+
+            return this->waiting_for_alert || this->await_msg_mask.has_value() || !this->await_objects.empty() ||
+                   this->await_file_io.has_value() || this->await_console_io || this->await_time.has_value() ||
+                   static_cast<bool>(this->await_host_condition) || this->awaits_restored_host_condition ||
+                   this->await_debug_event.has_value() || this->await_io_completion.has_value() || this->await_msg.has_value();
+        }
+
+        bool is_runnable_without_wait() const
+        {
+            return !this->is_terminated() && this->suspended == 0 && !this->registers_in_transit && this->pending_register_accesses == 0 &&
+                   !this->has_pending_wait();
+        }
+
         bool is_thread_ready(windows_emulator& win_emu);
         // Whether the scheduler can pass this thread by without is_thread_ready: it waits for its alert, a delay or an I/O
         // completion port, and at now nothing has come that could end the wait (alert, APC, packet, port closed, due time).

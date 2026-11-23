@@ -1,4 +1,5 @@
 #include "../std_include.hpp"
+#include "../benchmark.hpp"
 #include "../debug_object.hpp"
 #include "../emulator_utils.hpp"
 #include "../io_completion_wait.hpp"
@@ -43,6 +44,17 @@ namespace sogen
 
                 const auto resumed = std::min(thread.suspended, state.suspend_count);
                 thread.suspended -= resumed;
+                if (resumed != 0)
+                {
+                    if (thread.is_runnable_without_wait())
+                    {
+                        benchmark::guest_thread_became_ready(thread.id);
+                    }
+                    else
+                    {
+                        benchmark::guest_thread_became_unready(thread.id);
+                    }
+                }
                 if (resumed != 0 && thread.suspended == 0)
                 {
                     c.win_emu.wake_idle_vcpu();

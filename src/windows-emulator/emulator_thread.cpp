@@ -1,6 +1,7 @@
 ﻿#include "std_include.hpp"
 #include "emulator_thread.hpp"
 
+#include "benchmark.hpp"
 #include "cpu_context.hpp"
 #include "process_context.hpp"
 #include "io_completion_wait.hpp"
@@ -1087,6 +1088,14 @@ namespace sogen
         }
 
         this->waiting_for_alert = false;
+        if (this->is_runnable_without_wait())
+        {
+            benchmark::guest_thread_became_ready(this->id);
+        }
+        else
+        {
+            benchmark::guest_thread_became_unready(this->id);
+        }
     }
 
     void emulator_thread::end_wait_with_alert()

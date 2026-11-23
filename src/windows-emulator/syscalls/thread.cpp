@@ -1,4 +1,5 @@
 #include "../std_include.hpp"
+#include "../benchmark.hpp"
 #include "../cpu_context.hpp"
 #include "../emulator_utils.hpp"
 #include "../syscall_utils.hpp"
@@ -1209,6 +1210,7 @@ namespace sogen
             }
 
             thread->suspended += 1;
+            benchmark::guest_thread_became_unready(thread->id);
 
             if (thread == c.vcpu.active_thread)
             {
@@ -1262,6 +1264,10 @@ namespace sogen
                 thread->suspended -= 1;
                 if (old_count == 1)
                 {
+                    if (thread->is_runnable_without_wait())
+                    {
+                        benchmark::guest_thread_became_ready(thread->id);
+                    }
                     c.win_emu.wake_idle_vcpu();
                 }
             }

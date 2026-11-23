@@ -631,6 +631,10 @@ namespace sogen
             {
                 if (active_thread)
                 {
+                    if (active_thread->is_runnable_without_wait())
+                    {
+                        benchmark::guest_thread_became_ready(active_thread->id);
+                    }
                     win_emu.callbacks.on_thread_switch(*active_thread, thread);
                 }
 

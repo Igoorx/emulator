@@ -2,6 +2,7 @@
 
 #include "windows_emulator.hpp"
 
+#include "benchmark.hpp"
 #include "process_manager.hpp"
 #include "thread_context.hpp"
 
@@ -224,10 +225,15 @@ namespace sogen
                 if (resume)
                 {
                     thread->suspended = previous > 0 ? previous - 1 : 0;
+                    if (thread->suspended == 0 && thread->is_runnable_without_wait())
+                    {
+                        benchmark::guest_thread_became_ready(thread->id);
+                    }
                 }
                 else
                 {
                     ++thread->suspended;
+                    benchmark::guest_thread_became_unready(thread->id);
                 }
                 return process_suspend_result{.previous_count = previous};
             });
