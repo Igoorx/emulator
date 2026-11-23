@@ -3062,6 +3062,11 @@ namespace sogen
     bool windows_emulator::signal_event(event& e)
     {
         const auto was_signaled = e.set_signaled(true);
+        if (const auto index = this->process.events.index_of(e))
+        {
+            benchmark::waitable_object_signaled({.type = static_cast<uint64_t>(handle_types::event), .index = *index},
+                                                benchmark::current_guest_thread_id(), was_signaled);
+        }
         for (auto& thread : this->process.threads | std::views::values)
         {
             // KeSetEvent ends wait-any waits (single-object waits included) right away. A wait-all waiter is only woken to

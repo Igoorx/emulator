@@ -720,6 +720,16 @@
             cursor: help;
         }
 
+        .timeline-indirect-wait {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            z-index: 0;
+            min-width: 1px;
+            background: rgba(168, 85, 247, 0.2);
+            cursor: help;
+        }
+
         .timeline-event {
             position: absolute;
             z-index: 1;
@@ -1269,6 +1279,9 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
                             parentEventId: row.parent_event_id || null,
                             phase: row.phase || "",
                             kind: row.kind || "scope",
+                            dependencyThreadId: row.dependency_thread_id || null,
+                            satisfiedObjectType: row.wait_object_type ? Number(row.wait_object_type) : null,
+                            satisfiedObjectId: row.wait_object_id ? Number(row.wait_object_id) : null,
                             startMs: startNs / 1e6,
                             durationMs: Math.max(0, durationNs / 1e6),
                             complete: ["true", "1"].includes((row.complete || "").toLowerCase()),
@@ -1533,6 +1546,79 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
             return highlights;
         }
 
+        function timelineIndirectWaitHighlights(tracks, range) {
+            const boundaries = [];
+            const tracksByThreadId = new Map();
+            for (const track of tracks) {
+                if (track.guestThreadId !== null) tracksByThreadId.set(track.guestThreadId, track);
+                for (const event of track.events) {
+                    if (event.kind !== "ready_wait" && event.kind !== "blocked_wait") continue;
+                    if (event.kind === "blocked_wait" && !event.dependencyThreadId) continue;
+                    const startMs = Math.max(range.startMs, event.startMs);
+                    const endMs = Math.min(range.endMs, event.startMs + event.durationMs);
+                    if (endMs <= startMs || track.guestThreadId === null) continue;
+                    boundaries.push({ timeMs: startMs, isStart: true, threadId: track.guestThreadId, event, kind: event.kind });
+                    boundaries.push({ timeMs: endMs, isStart: false, threadId: track.guestThreadId, event, kind: event.kind });
+                }
+            }
+
+            boundaries.sort((left, right) => left.timeMs - right.timeMs);
+            const activeReady = new Map();
+            const activeWaits = new Map();
+            const highlights = new Map();
+            let previousTimeMs = boundaries[0]?.timeMs || 0;
+            let index = 0;
+
+            while (index < boundaries.length) {
+                const timeMs = boundaries[index].timeMs;
+                if (timeMs > previousTimeMs) {
+                    for (const [threadId, wait] of activeWaits) {
+                        const chain = [];
+                        const visited = new Set([threadId]);
+                        let dependencyThreadId = wait.dependencyThreadId;
+                        let reachesReadyThread = false;
+                        while (dependencyThreadId && !visited.has(dependencyThreadId)) {
+                            visited.add(dependencyThreadId);
+                            chain.push(dependencyThreadId);
+                            if (activeReady.has(dependencyThreadId)) {
+                                reachesReadyThread = true;
+                                break;
+                            }
+                            const dependencyWait = activeWaits.get(dependencyThreadId);
+                            dependencyThreadId = dependencyWait?.dependencyThreadId || null;
+                        }
+
+                        if (!reachesReadyThread) continue;
+                        const intervals = highlights.get(wait.trackId) || [];
+                        const previous = intervals[intervals.length - 1];
+                        const chainKey = chain.join("/");
+                        if (previous && previous.event.id === wait.id && previous.endMs === previousTimeMs && previous.chainKey === chainKey) {
+                            previous.endMs = timeMs;
+                        } else {
+                            intervals.push({ event: wait, startMs: previousTimeMs, endMs: timeMs, chain, chainKey });
+                        }
+                        highlights.set(wait.trackId, intervals);
+                    }
+                }
+
+                while (index < boundaries.length && boundaries[index].timeMs === timeMs) {
+                    const boundary = boundaries[index];
+                    const active = boundary.kind === "ready_wait" ? activeReady : activeWaits;
+                    if (boundary.isStart) active.set(boundary.threadId, boundary.event);
+                    else if (active.get(boundary.threadId)?.id === boundary.event.id) active.delete(boundary.threadId);
+                    index += 1;
+                }
+                previousTimeMs = timeMs;
+            }
+
+            for (const intervals of highlights.values()) {
+                for (const interval of intervals) {
+                    interval.chainNames = interval.chain.map((threadId) => tracksByThreadId.get(threadId)?.name || `Thread ${threadId}`);
+                }
+            }
+            return highlights;
+        }
+
         function timelineTickStep(scale, durationMs) {
             const ideal = Math.max(0.001, 100 / scale);
             const power = 10 ** Math.floor(Math.log10(ideal));
@@ -1621,6 +1707,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
 
             const depthCache = new Map();
             const readyWaitHighlights = timelineReadyWaitHighlights(tracks, range);
+            const indirectWaitHighlights = timelineIndirectWaitHighlights(tracks, range);
             const ticks = [range.startMs];
             let tickMs = Math.ceil(range.startMs / tickStepMs) * tickStepMs;
             for (let count = 0; tickMs < range.endMs && count < 1800; count += 1, tickMs += tickStepMs) {
@@ -1646,7 +1733,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
 
             const rows = tracks.map((track, trackIndex) => {
                 track.events.sort((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id));
-                const scopeEvents = track.events.filter((event) => event.kind !== "output" && event.kind !== "ready_wait");
+                const scopeEvents = track.events.filter((event) => event.kind !== "output" && event.kind !== "ready_wait" && event.kind !== "blocked_wait");
                 let laneCount = 1;
                 for (const event of scopeEvents) {
                     laneCount = Math.max(laneCount, timelineDepth(event, allEventsById, depthCache) + 1);
@@ -1663,6 +1750,21 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
                         event.complete ? "Ready interval ended before capture" : "Still ready when captured",
                     ].join("\n");
                     return `<div class="timeline-ready-wait" title="${escapeHtml(title)}" style="left:${left}px;width:${width}px"></div>`;
+                }).join("");
+                const indirectWaitBars = (indirectWaitHighlights.get(track.id) || []).map(({ event, startMs, endMs, chainNames }) => {
+                    const left = Math.max(0, (startMs - range.startMs) * effectiveScale);
+                    const width = Math.max(1, (endMs - startMs) * effectiveScale);
+                    const title = [
+                        "Blocked while a dependency chain reaches a ready thread",
+                        track.name,
+                        `Wait duration: ${formatMs(event.durationMs)}`,
+                        event.satisfiedObjectId !== null
+                            ? `Satisfied object: type ${event.satisfiedObjectType}, id ${event.satisfiedObjectId}`
+                            : "Satisfied object: untracked",
+                        `Dependency chain: ${chainNames.join(" → ")}`,
+                        `Highlighted interval: ${formatMs(endMs - startMs)}`,
+                    ].join("\n");
+                    return `<div class="timeline-indirect-wait" title="${escapeHtml(title)}" style="left:${left}px;width:${width}px"></div>`;
                 }).join("");
                 const narrowEventGroups = new Map();
                 const eventBarHtml = [];
@@ -1743,7 +1845,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
                         <span class="timeline-track-name">${escapeHtml(track.name)}</span>
                         <span class="timeline-track-count">${integerFormat.format(track.events.length)}</span>
                     </div>
-                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${trackMilestone}${readyWaitBars}${eventBars}</div>`;
+                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${trackMilestone}${readyWaitBars}${indirectWaitBars}${eventBars}</div>`;
             }).join("");
 
             canvas.innerHTML = `<div class="timeline-ruler-label">Tracks</div>

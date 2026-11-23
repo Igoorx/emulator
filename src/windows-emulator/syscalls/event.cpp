@@ -1,4 +1,5 @@
 #include "../std_include.hpp"
+#include "../benchmark.hpp"
 #include "../emulator_utils.hpp"
 #include "../syscall_utils.hpp"
 #include "../memory_condition_events.hpp"
@@ -64,6 +65,10 @@ namespace sogen
             // Threads that are not waiting right now miss the pulse, matching the lossy NtPulseEvent semantics.
             const auto was_signaled = c.win_emu.signal_event(*entry);
             entry->set_signaled(false);
+            if (const auto index = c.proc.events.index_of(*entry))
+            {
+                benchmark::waitable_object_reset({.type = static_cast<uint64_t>(handle_types::event), .index = *index});
+            }
             if (previous_state.value())
             {
                 previous_state.write(was_signaled ? 1ULL : 0ULL);
@@ -123,6 +128,10 @@ namespace sogen
             }
 
             e->set_signaled(false);
+            if (const auto reference = c.proc.reference_of(event_handle))
+            {
+                benchmark::waitable_object_reset({.type = static_cast<uint64_t>(handle_types::event), .index = reference.index});
+            }
             return STATUS_SUCCESS;
         }
 
@@ -140,6 +149,10 @@ namespace sogen
             }
 
             previous_state.write_if_valid(e->set_signaled(false) ? 1 : 0);
+            if (const auto reference = c.proc.reference_of(event_handle))
+            {
+                benchmark::waitable_object_reset({.type = static_cast<uint64_t>(handle_types::event), .index = reference.index});
+            }
             return STATUS_SUCCESS;
         }
 
@@ -189,6 +202,13 @@ namespace sogen
 
             const auto handle = c.proc.events.store(std::move(e));
             event_handle.write(handle);
+            if (const auto reference = c.proc.reference_of(handle))
+            {
+                benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::event), .index = reference.index},
+                                                   event_type == NotificationEvent ? benchmark::waitable_signal_mode::sticky
+                                                                                   : benchmark::waitable_signal_mode::consumable,
+                                                   initial_state != FALSE ? 1 : 0);
+            }
 
             static_assert(sizeof(EVENT_TYPE) == sizeof(uint32_t));
             static_assert(sizeof(ACCESS_MASK) == sizeof(uint32_t));
@@ -257,6 +277,11 @@ namespace sogen
                 const auto handle = c.proc.events.store(std::move(e));
                 (void)c.proc.events.set_attributes(handle, get_handle_attributes(object_attributes));
                 event_handle.write(handle.bits);
+                if (const auto reference = c.proc.reference_of(handle))
+                {
+                    benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::event), .index = reference.index},
+                                                       benchmark::waitable_signal_mode::sticky, *signaled ? 1 : 0);
+                }
                 return STATUS_SUCCESS;
             }
 

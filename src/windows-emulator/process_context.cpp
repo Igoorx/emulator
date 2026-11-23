@@ -1092,12 +1092,35 @@ namespace sogen
                 event entry{};
                 entry.type = static_cast<EVENT_TYPE>(shared.event_type);
                 entry.shared = std::move(*state);
-                return store(this->events, std::move(entry));
+                const auto initial_state = entry.is_signaled();
+                const auto event_type = entry.type;
+                const auto installed = store(this->events, std::move(entry));
+                if (installed)
+                {
+                    if (const auto reference = this->reference_of(*installed))
+                    {
+                        benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::event), .index = reference.index},
+                                                           event_type == NotificationEvent ? benchmark::waitable_signal_mode::sticky
+                                                                                           : benchmark::waitable_signal_mode::consumable,
+                                                           initial_state ? 1 : 0);
+                    }
+                }
+                return installed;
             }
 
             mutant entry{};
             entry.shared = std::move(*state);
-            return store(this->mutants, std::move(entry));
+            const auto initially_available = !entry.is_locked() || entry.is_abandoned();
+            const auto installed = store(this->mutants, std::move(entry));
+            if (installed)
+            {
+                if (const auto reference = this->reference_of(*installed))
+                {
+                    benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::mutant), .index = reference.index},
+                                                       benchmark::waitable_signal_mode::consumable, initially_available ? 1 : 0);
+                }
+            }
+            return installed;
         }
 
         // A section this process already imported or created over the same memory is the same section object, so another
@@ -1966,6 +1989,11 @@ namespace sogen
         ++this->spawned_thread_count;
         emulator_thread t{memory, *this, start_address, argument, stack_size, create_flags, thread_id, initial_thread, stack_commit_size};
         auto [h, thr] = this->threads.store_and_get(std::move(t));
+        if (const auto reference = this->reference_of(h))
+        {
+            benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::thread), .index = reference.index},
+                                               benchmark::waitable_signal_mode::sticky);
+        }
         this->thread_handles_by_id[thr->id] = h;
         if (initial_thread)
         {
@@ -2074,6 +2102,11 @@ namespace sogen
 
         thread.exit_status = thread_exit_status;
         benchmark::guest_thread_became_unready(thread.id);
+        benchmark::guest_thread_wait_completed(thread.id, std::span<const benchmark::waitable_object_id>{}, {}, false);
+        if (const auto index = this->threads.index_of(thread))
+        {
+            benchmark::waitable_object_signaled({.type = static_cast<uint64_t>(handle_types::thread), .index = *index}, thread.id);
+        }
         thread.clear_raw_input();
         for (auto& sent : thread.pending_sent_messages)
         {
@@ -2092,9 +2125,14 @@ namespace sogen
         thread.sent_message_waits.clear();
         this->impersonate_token(thread, {});
 
-        for (auto& entry : this->mutants | std::views::values)
+        for (auto& [index, entry] : this->mutants)
         {
-            entry.abandon_if_owned_by(mutant::make_owner(this->process_id, thread.id));
+            const auto owner = mutant::make_owner(this->process_id, thread.id);
+            if (entry.owner() == owner)
+            {
+                benchmark::waitable_object_signaled({.type = static_cast<uint64_t>(handle_types::mutant), .index = index}, thread.id);
+                entry.abandon_if_owned_by(owner);
+            }
         }
 
         for (auto i = this->windows.begin(); i != this->windows.end();)

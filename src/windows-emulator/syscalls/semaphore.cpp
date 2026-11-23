@@ -1,5 +1,6 @@
 #include "../std_include.hpp"
 #include "../emulator_utils.hpp"
+#include "../benchmark.hpp"
 #include "../syscall_utils.hpp"
 
 namespace sogen
@@ -76,6 +77,12 @@ namespace sogen
                 previous_count.write(static_cast<LONG>(old_count));
             }
 
+            if (const auto reference = c.proc.reference_of(semaphore_handle))
+            {
+                benchmark::waitable_object_signaled({.type = static_cast<uint64_t>(handle_types::semaphore), .index = reference.index},
+                                                    c.thread().id, false, static_cast<uint64_t>(release_count));
+            }
+
             c.win_emu.wake_idle_vcpu();
             return STATUS_SUCCESS;
         }
@@ -123,6 +130,11 @@ namespace sogen
 
             const auto handle = c.proc.semaphores.store(std::move(s));
             semaphore_handle.write(handle);
+            if (const auto reference = c.proc.reference_of(handle))
+            {
+                benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::semaphore), .index = reference.index},
+                                                   benchmark::waitable_signal_mode::counter, static_cast<uint64_t>(initial_count));
+            }
 
             return STATUS_SUCCESS;
         }

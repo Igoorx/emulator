@@ -2,6 +2,7 @@
 #include "../syscall_dispatcher.hpp"
 #include "../cpu_context.hpp"
 #include "../emulator_utils.hpp"
+#include "../benchmark.hpp"
 #include "../syscall_utils.hpp"
 
 namespace sogen
@@ -32,6 +33,15 @@ namespace sogen
             if (previous_count)
             {
                 previous_count.write(1 - static_cast<LONG>(old_count));
+            }
+
+            if (old_count == 1)
+            {
+                if (const auto reference = c.proc.reference_of(mutant_handle))
+                {
+                    benchmark::waitable_object_signaled({.type = static_cast<uint64_t>(handle_types::mutant), .index = reference.index},
+                                                        c.thread().id);
+                }
             }
 
             if (old_count == 1)
@@ -123,6 +133,11 @@ namespace sogen
 
             const auto handle = c.proc.mutants.store(std::move(e));
             mutant_handle.write(handle);
+            if (const auto reference = c.proc.reference_of(handle))
+            {
+                benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::mutant), .index = reference.index},
+                                                   benchmark::waitable_signal_mode::consumable, initial_owner ? 0 : 1);
+            }
 
             return STATUS_SUCCESS;
         }

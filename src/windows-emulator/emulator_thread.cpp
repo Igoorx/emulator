@@ -33,6 +33,18 @@ namespace sogen
             abandoned,
         };
 
+        std::vector<benchmark::waitable_object_id> benchmark_waitable_object_ids(const std::vector<object_reference>& objects)
+        {
+            std::vector<benchmark::waitable_object_id> result;
+            result.reserve(objects.size());
+            for (const auto& object : objects)
+            {
+                result.push_back(
+                    {.type = static_cast<uint64_t>(object.object_type()), .index = object.index, .pseudo = object.pseudo.bits});
+            }
+            return result;
+        }
+
         void setup_wow64_fs_segment(memory_manager& memory, uint64_t teb32_addr, uint64_t gdt_base)
         {
             const uint64_t base = teb32_addr;
@@ -251,6 +263,20 @@ namespace sogen
         {
             auto& c = win_emu.process;
 
+            const auto observe_timer = [&](timer& entry) {
+                const auto was_signaled = entry.signaled;
+                const auto due_time = entry.due_time;
+                const auto now = win_emu.clock().steady_now();
+                const auto signaled = entry.is_signaled(now);
+                if (signaled && !was_signaled)
+                {
+                    const auto signaled_at = due_time && *due_time <= now ? *due_time : now;
+                    benchmark::waitable_object_signaled({.type = static_cast<uint64_t>(handle_types::timer), .index = ref.index},
+                                                        std::nullopt, false, 1, signaled_at);
+                }
+                return signaled ? wait_state::signaled : wait_state::not_signaled;
+            };
+
             switch (ref.object_type())
             {
             case handle_types::device: {
@@ -336,7 +362,7 @@ namespace sogen
 
             case handle_types::timer: {
                 auto* entry = c.timers.get_by_index(ref.index);
-                return entry && entry->is_signaled(win_emu.clock()) ? wait_state::signaled : wait_state::not_signaled;
+                return entry ? observe_timer(*entry) : wait_state::not_signaled;
             }
 
             case handle_types::semaphore: {
@@ -433,7 +459,17 @@ namespace sogen
             case handle_types::timer:
                 if (auto* t = get(c.timers))
                 {
-                    return t->is_signaled(win_emu.clock()) ? wait_state::signaled : wait_state::not_signaled;
+                    const auto was_signaled = t->signaled;
+                    const auto due_time = t->due_time;
+                    const auto now = win_emu.clock().steady_now();
+                    const auto signaled = t->is_signaled(now);
+                    if (signaled && !was_signaled)
+                    {
+                        const auto signaled_at = due_time && *due_time <= now ? *due_time : now;
+                        benchmark::waitable_object_signaled({.type = static_cast<uint64_t>(handle_types::timer), .index = ref.index},
+                                                            std::nullopt, false, 1, signaled_at);
+                    }
+                    return signaled ? wait_state::signaled : wait_state::not_signaled;
                 }
                 break;
 
@@ -1063,8 +1099,12 @@ namespace sogen
         abi.return_value(emu, return_register);
     }
 
-    void emulator_thread::mark_as_ready(const NTSTATUS status)
+    void emulator_thread::mark_as_ready(const NTSTATUS status, const std::optional<size_t> satisfied_object_index,
+                                        const bool all_objects_satisfied, const bool dependency_eligible)
     {
+        const auto waitable_objects = benchmark_waitable_object_ids(this->await_objects);
+        benchmark::guest_thread_wait_completed(this->id, waitable_objects, satisfied_object_index, all_objects_satisfied,
+                                               dependency_eligible);
         ++this->ended_waits;
         this->pending_status = status;
         this->user_apc_ended_wait = false;
@@ -1671,7 +1711,8 @@ namespace sogen
                             this->mark_queue_status_changed(QS_POSTMESSAGE | QS_ALLPOSTMESSAGE);
                         }
 
-                        this->mark_as_ready(*consumed_state == wait_state::abandoned ? (STATUS_ABANDONED_WAIT_0 + i) : (STATUS_WAIT_0 + i));
+                        this->mark_as_ready(*consumed_state == wait_state::abandoned ? (STATUS_ABANDONED_WAIT_0 + i) : (STATUS_WAIT_0 + i),
+                                            i);
                         return true;
                     }
                 }
@@ -1729,11 +1770,20 @@ namespace sogen
                 // The status describes what was taken here: an owner that died between the two passes turns a take
                 // into an abandoned one the observing pass did not see.
                 const auto first_abandoned = std::countr_zero(abandoned_mask);
-                this->mark_as_ready(abandoned_mask != 0 ? (STATUS_ABANDONED_WAIT_0 + first_abandoned) : STATUS_SUCCESS);
+                this->mark_as_ready(abandoned_mask != 0 ? (STATUS_ABANDONED_WAIT_0 + first_abandoned) : STATUS_SUCCESS, {}, true,
+                                    !this->await_msg_mask.has_value());
                 return true;
             }
 
-            return complete_if_timed_out(STATUS_TIMEOUT);
+            if (complete_if_timed_out(STATUS_TIMEOUT))
+            {
+                return true;
+            }
+            if (!this->await_objects.empty())
+            {
+                benchmark::guest_thread_wait_started(this->id);
+            }
+            return false;
         }
 
         if (this->await_console_io)

@@ -663,7 +663,8 @@ namespace sogen
         uint32_t message_queue_status_bits{};
         uint32_t queue_status_changed_bits{};
 
-        void mark_as_ready(NTSTATUS status);
+        void mark_as_ready(NTSTATUS status, std::optional<size_t> satisfied_object_index = {}, bool all_objects_satisfied = false,
+                           bool dependency_eligible = true);
         // Ends the thread's alertable wait with STATUS_ALERTED, as KeAlertThread (KiSignalThread) or the alert test at the
         // start of a wait does.
         void end_wait_with_alert();

@@ -5,6 +5,8 @@
 
 #include <arch_emulator.hpp>
 #include <optional>
+#include <compare>
+#include <span>
 
 namespace sogen
 {
@@ -24,12 +26,36 @@ namespace sogen::benchmark
         after_first_frame,
     };
 
+    struct waitable_object_id
+    {
+        uint64_t type{};
+        uint64_t index{};
+        uint64_t pseudo{};
+
+        friend auto operator<=>(const waitable_object_id&, const waitable_object_id&) = default;
+    };
+
+    enum class waitable_signal_mode : uint8_t
+    {
+        sticky,
+        consumable,
+        counter,
+    };
+
     void add_duration(std::string_view name, clock::duration duration);
     void add_syscall(std::string_view name, clock::duration duration);
     void mark_output(std::string_view value);
     void mark_first_frame_presented();
     void guest_thread_became_ready(uint64_t thread_id);
     void guest_thread_became_unready(uint64_t thread_id);
+    std::optional<uint64_t> current_guest_thread_id();
+    void waitable_object_created(waitable_object_id object, waitable_signal_mode mode, uint64_t initial_signal_count = 0);
+    void waitable_object_signaled(waitable_object_id object, std::optional<uint64_t> thread_id, bool was_signaled = false,
+                                  uint64_t signal_count = 1, clock::time_point signaled_at = clock::now());
+    void waitable_object_reset(waitable_object_id object);
+    void guest_thread_wait_started(uint64_t thread_id);
+    void guest_thread_wait_completed(uint64_t thread_id, std::span<const waitable_object_id> objects, std::optional<size_t> satisfied_index,
+                                     bool all_objects_satisfied, bool dependency_eligible = true);
     void install_long_run_sample_logger(x86_64_emulator& emu, module_manager& modules, memory_manager& memory, logger& log);
     std::unique_ptr<ui_backend> wrap_ui_backend(std::unique_ptr<ui_backend> inner);
 

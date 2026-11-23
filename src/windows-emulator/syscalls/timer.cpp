@@ -1,4 +1,5 @@
 #include "../std_include.hpp"
+#include "../benchmark.hpp"
 #include "../syscall_dispatcher.hpp"
 #include "../emulator_utils.hpp"
 #include "../syscall_utils.hpp"
@@ -157,6 +158,12 @@ namespace sogen
 
             const auto h = c.proc.timers.store(std::move(t));
             timer_handle.write(h);
+            if (const auto reference = c.proc.reference_of(h))
+            {
+                benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::timer), .index = reference.index},
+                                                   timer_type == 1 ? benchmark::waitable_signal_mode::consumable
+                                                                   : benchmark::waitable_signal_mode::sticky);
+            }
 
             return STATUS_SUCCESS;
         }
@@ -180,7 +187,13 @@ namespace sogen
             timer entry{};
             entry.extended = true;
             entry.synchronization = true;
-            timer_handle.write(c.proc.timers.store(std::move(entry)));
+            const auto h = c.proc.timers.store(std::move(entry));
+            timer_handle.write(h);
+            if (const auto reference = c.proc.reference_of(h))
+            {
+                benchmark::waitable_object_created({.type = static_cast<uint64_t>(handle_types::timer), .index = reference.index},
+                                                   benchmark::waitable_signal_mode::consumable);
+            }
             return STATUS_SUCCESS;
         }
 
@@ -252,6 +265,10 @@ namespace sogen
             entry->absolute = utils::is_absolute_due_time(due);
             entry->period_nanoseconds = static_cast<int64_t>(period) * 1000000;
             entry->signaled = false;
+            if (const auto reference = c.proc.reference_of(timer_handle))
+            {
+                benchmark::waitable_object_reset({.type = static_cast<uint64_t>(handle_types::timer), .index = reference.index});
+            }
             return STATUS_SUCCESS;
         }
 
@@ -278,6 +295,10 @@ namespace sogen
             entry->absolute = utils::is_absolute_due_time(due);
             entry->period_nanoseconds = interval * 100;
             entry->signaled = false;
+            if (const auto reference = c.proc.reference_of(timer_handle))
+            {
+                benchmark::waitable_object_reset({.type = static_cast<uint64_t>(handle_types::timer), .index = reference.index});
+            }
             return STATUS_SUCCESS;
         }
 

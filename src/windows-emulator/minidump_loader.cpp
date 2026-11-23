@@ -2,6 +2,7 @@
 
 #include "minidump_loader.hpp"
 #include "windows_emulator.hpp"
+#include "benchmark.hpp"
 #include "windows_objects.hpp"
 #include "emulator_thread.hpp"
 #include "memory_utils.hpp"
@@ -678,7 +679,13 @@ namespace sogen
                         {
                             event evt{};
                             evt.name = u8_to_u16(handle_info.object_name);
-                            win_emu.process.events.store(std::move(evt));
+                            const auto handle = win_emu.process.events.store(std::move(evt));
+                            if (const auto reference = win_emu.process.reference_of(handle))
+                            {
+                                benchmark::waitable_object_created(
+                                    {.type = static_cast<uint64_t>(handle_types::event), .index = reference.index},
+                                    benchmark::waitable_signal_mode::sticky);
+                            }
                             created_count++;
                         }
                         else if (handle_info.type_name == "File")

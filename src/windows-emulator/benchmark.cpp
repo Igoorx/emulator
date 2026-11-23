@@ -10,6 +10,7 @@
 #include <platform/ui_backend.hpp>
 
 #include <algorithm>
+#include <deque>
 #include <iomanip>
 #include <map>
 #include <sstream>
@@ -58,6 +59,7 @@ namespace sogen::benchmark
             scope,
             output,
             ready_wait,
+            blocked_wait,
         };
 
         struct timeline_event
@@ -71,6 +73,23 @@ namespace sogen::benchmark
             clock::duration duration{};
             bool completed{};
             timeline_event_kind kind{timeline_event_kind::scope};
+            std::optional<uint64_t> dependency_thread_id{};
+            std::optional<waitable_object_id> satisfied_object{};
+        };
+
+        struct waitable_signal
+        {
+            clock::time_point time{};
+            uint64_t sequence{};
+            std::optional<uint64_t> thread_id{};
+            uint64_t count{};
+            bool known{true};
+        };
+
+        struct waitable_state
+        {
+            waitable_signal_mode mode{waitable_signal_mode::sticky};
+            std::deque<waitable_signal> signals{};
         };
 
         struct timeline_thread_context
@@ -222,7 +241,10 @@ namespace sogen::benchmark
             std::vector<timeline_track> timeline_tracks{};
             std::unordered_map<uint64_t, uint64_t> guest_thread_track_ids{};
             std::unordered_map<uint64_t, uint64_t> ready_wait_event_ids{};
+            std::unordered_map<uint64_t, uint64_t> blocked_wait_event_ids{};
             std::unordered_map<uint64_t, uint32_t> running_guest_thread_counts{};
+            std::map<waitable_object_id, waitable_state> waitable_objects{};
+            uint64_t waitable_signal_sequence{};
             std::map<std::string, size_t, std::less<>> timeline_name_indices{};
             std::vector<std::string> timeline_names{};
             std::vector<timeline_event> timeline_events{};
@@ -303,6 +325,46 @@ namespace sogen::benchmark
                                          .start = start - s.start,
                                          .kind = timeline_event_kind::ready_wait});
             s.ready_wait_event_ids.emplace(thread_id, event_id);
+        }
+
+        void begin_blocked_wait(state& s, const uint64_t thread_id, const clock::time_point start)
+        {
+            if (s.blocked_wait_event_ids.contains(thread_id))
+            {
+                return;
+            }
+
+            const auto event_id = s.timeline_events.size() + 1;
+            s.timeline_events.push_back({.id = event_id,
+                                         .track_id = guest_thread_track_id(s, thread_id),
+                                         .name_index = intern_timeline_name(s, "Blocked on wait"),
+                                         .event_phase = s.current_phase,
+                                         .start = start - s.start,
+                                         .kind = timeline_event_kind::blocked_wait});
+            s.blocked_wait_event_ids.emplace(thread_id, event_id);
+        }
+
+        void finish_blocked_wait(state& s, const uint64_t thread_id, const clock::time_point end, const bool completed,
+                                 const std::optional<waitable_signal>& signal, const std::optional<waitable_object_id>& object)
+        {
+            const auto it = s.blocked_wait_event_ids.find(thread_id);
+            if (it == s.blocked_wait_event_ids.end())
+            {
+                return;
+            }
+
+            auto& event = s.timeline_events[it->second - 1];
+            event.duration = end - s.start - event.start;
+            event.completed = completed;
+            if (completed)
+            {
+                event.satisfied_object = object;
+                if (signal)
+                {
+                    event.dependency_thread_id = signal->thread_id;
+                }
+            }
+            s.blocked_wait_event_ids.erase(it);
         }
 
         timeline_scope begin_timeline_event(const std::string_view name, const clock::time_point start)
@@ -510,7 +572,8 @@ namespace sogen::benchmark
             }
 
             file << "\n[timeline_events]\n";
-            file << "event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name\n";
+            file << "event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name,dependency_thread_id,wait_object_type,"
+                    "wait_object_id\n";
             for (const auto& event : events)
             {
                 file << event.id << ',' << event.track_id << ',';
@@ -521,11 +584,26 @@ namespace sogen::benchmark
                 file << ',' << phase_title(event.event_phase) << ','
                      << std::chrono::duration_cast<std::chrono::nanoseconds>(event.start).count() << ','
                      << std::chrono::duration_cast<std::chrono::nanoseconds>(event.duration).count() << ',' << event.completed << ','
-                     << (event.kind == timeline_event_kind::output       ? "output"
-                         : event.kind == timeline_event_kind::ready_wait ? "ready_wait"
-                                                                         : "scope")
+                     << (event.kind == timeline_event_kind::output         ? "output"
+                         : event.kind == timeline_event_kind::ready_wait   ? "ready_wait"
+                         : event.kind == timeline_event_kind::blocked_wait ? "blocked_wait"
+                                                                           : "scope")
                      << ',';
                 write_csv_field(file, names[event.name_index]);
+                file << ',';
+                if (event.dependency_thread_id)
+                {
+                    file << *event.dependency_thread_id;
+                }
+                file << ',';
+                if (event.satisfied_object)
+                {
+                    file << event.satisfied_object->type << ',' << event.satisfied_object->index;
+                }
+                else
+                {
+                    file << ',';
+                }
                 file << '\n';
             }
         }
@@ -568,6 +646,12 @@ namespace sogen::benchmark
                     first_frame_time = s.first_frame_time;
                     const auto capture_end = clock::now();
                     for (const auto& [thread_id, event_id] : s.ready_wait_event_ids)
+                    {
+                        (void)thread_id;
+                        auto& event = s.timeline_events[event_id - 1];
+                        event.duration = capture_end - s.start - event.start;
+                    }
+                    for (const auto& [thread_id, event_id] : s.blocked_wait_event_ids)
                     {
                         (void)thread_id;
                         auto& event = s.timeline_events[event_id - 1];
@@ -750,6 +834,142 @@ namespace sogen::benchmark
         auto& s = benchmark_state();
         std::lock_guard lock{s.mutex};
         finish_ready_wait(s, thread_id, clock::now(), true);
+    }
+
+    std::optional<uint64_t> current_guest_thread_id()
+    {
+        return current_timeline_thread.guest_thread_id;
+    }
+
+    void waitable_object_created(const waitable_object_id object, const waitable_signal_mode mode, const uint64_t initial_signal_count)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        auto& tracked = s.waitable_objects[object];
+        tracked.mode = mode;
+        tracked.signals.clear();
+        if (initial_signal_count != 0)
+        {
+            tracked.signals.push_back({.time = clock::now(), .sequence = ++s.waitable_signal_sequence, .count = initial_signal_count});
+        }
+    }
+
+    void waitable_object_signaled(const waitable_object_id object, const std::optional<uint64_t> thread_id, const bool was_signaled,
+                                  const uint64_t signal_count, const clock::time_point signaled_at)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        auto& tracked = s.waitable_objects[object];
+        if (tracked.mode == waitable_signal_mode::counter)
+        {
+            if (signal_count != 0)
+            {
+                tracked.signals.push_back(
+                    {.time = signaled_at, .sequence = ++s.waitable_signal_sequence, .thread_id = thread_id, .count = signal_count});
+            }
+            return;
+        }
+
+        if (was_signaled)
+        {
+            if (tracked.signals.empty())
+            {
+                tracked.signals.push_back({.time = clock::time_point::min(), .count = 1, .known = false});
+            }
+            return;
+        }
+
+        tracked.signals.clear();
+        tracked.signals.push_back({.time = signaled_at, .sequence = ++s.waitable_signal_sequence, .thread_id = thread_id, .count = 1});
+    }
+
+    void waitable_object_reset(const waitable_object_id object)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        s.waitable_objects[object].signals.clear();
+    }
+
+    void guest_thread_wait_started(const uint64_t thread_id)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        begin_blocked_wait(s, thread_id, clock::now());
+    }
+
+    void guest_thread_wait_completed(const uint64_t thread_id, const std::span<const waitable_object_id> objects,
+                                     const std::optional<size_t> satisfied_index, const bool all_objects_satisfied,
+                                     const bool dependency_eligible)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+
+        std::optional<waitable_signal> dependency_signal;
+        std::optional<waitable_object_id> satisfied_object;
+        std::vector<waitable_object_id> consumed_objects;
+        if (satisfied_index && *satisfied_index < objects.size())
+        {
+            satisfied_object = objects[*satisfied_index];
+            if (const auto it = s.waitable_objects.find(*satisfied_object); it != s.waitable_objects.end() && !it->second.signals.empty())
+            {
+                dependency_signal = it->second.signals.front();
+                consumed_objects.push_back(*satisfied_object);
+            }
+        }
+        else if (all_objects_satisfied && !objects.empty())
+        {
+            bool every_object_tracked = true;
+            for (const auto& object : objects)
+            {
+                const auto it = s.waitable_objects.find(object);
+                if (it == s.waitable_objects.end() || it->second.signals.empty())
+                {
+                    every_object_tracked = false;
+                    continue;
+                }
+
+                const auto& signal = it->second.signals.front();
+                if (!signal.known)
+                {
+                    every_object_tracked = false;
+                    consumed_objects.push_back(object);
+                    continue;
+                }
+                if (!dependency_signal || signal.time > dependency_signal->time ||
+                    (signal.time == dependency_signal->time && signal.sequence > dependency_signal->sequence))
+                {
+                    dependency_signal = signal;
+                    satisfied_object = object;
+                }
+                consumed_objects.push_back(object);
+            }
+            if (!every_object_tracked)
+            {
+                dependency_signal.reset();
+                satisfied_object.reset();
+            }
+        }
+
+        if (!dependency_eligible)
+        {
+            dependency_signal.reset();
+            satisfied_object.reset();
+        }
+        finish_blocked_wait(s, thread_id, clock::now(), true, dependency_signal, satisfied_object);
+        for (const auto& object : consumed_objects)
+        {
+            auto it = s.waitable_objects.find(object);
+            if (it == s.waitable_objects.end() || it->second.mode == waitable_signal_mode::sticky || it->second.signals.empty())
+            {
+                continue;
+            }
+
+            auto& first = it->second.signals.front();
+            if (--first.count == 0)
+            {
+                it->second.signals.pop_front();
+            }
+        }
     }
 
     guest_thread_scope::guest_thread_scope(const uint64_t thread_id)
