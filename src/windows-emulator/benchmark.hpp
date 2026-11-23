@@ -26,6 +26,7 @@ namespace sogen::benchmark
 
     void add_duration(std::string_view name, clock::duration duration);
     void add_syscall(std::string_view name, clock::duration duration);
+    void mark_output(std::string_view value);
     void mark_first_frame_presented();
     void install_long_run_sample_logger(x86_64_emulator& emu, module_manager& modules, memory_manager& memory, logger& log);
     std::unique_ptr<ui_backend> wrap_ui_backend(std::unique_ptr<ui_backend> inner);

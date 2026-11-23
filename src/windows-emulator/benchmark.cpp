@@ -53,6 +53,12 @@ namespace sogen::benchmark
             std::string name{};
         };
 
+        enum class timeline_event_kind : uint8_t
+        {
+            scope,
+            output,
+        };
+
         struct timeline_event
         {
             uint64_t id{};
@@ -63,6 +69,7 @@ namespace sogen::benchmark
             clock::duration start{};
             clock::duration duration{};
             bool completed{};
+            timeline_event_kind kind{timeline_event_kind::scope};
         };
 
         struct timeline_thread_context
@@ -385,6 +392,73 @@ namespace sogen::benchmark
             file << '"';
         }
 
+        size_t utf8_character_count(const std::string_view value)
+        {
+            size_t count{};
+            for (size_t i = 0; i < value.size(); ++count)
+            {
+                const auto lead = static_cast<unsigned char>(value[i]);
+                const auto width = lead <= 0x7F                   ? 1u
+                                   : lead >= 0xC2 && lead <= 0xDF ? 2u
+                                   : lead >= 0xE0 && lead <= 0xEF ? 3u
+                                   : lead >= 0xF0 && lead <= 0xF4 ? 4u
+                                                                  : 0u;
+                if (width == 0 || i + width > value.size())
+                {
+                    return value.size();
+                }
+
+                for (size_t offset = 1; offset < width; ++offset)
+                {
+                    if ((static_cast<unsigned char>(value[i + offset]) & 0xC0) != 0x80)
+                    {
+                        return value.size();
+                    }
+                }
+                i += width;
+            }
+            return count;
+        }
+
+        std::string escape_timeline_output(const std::string_view value)
+        {
+            std::string escaped;
+            escaped.reserve(value.size());
+            for (const auto character : value)
+            {
+                switch (character)
+                {
+                case '\r':
+                    escaped += "\\r";
+                    break;
+                case '\n':
+                    escaped += "\\n";
+                    break;
+                case '\t':
+                    escaped += "\\t";
+                    break;
+                case '\0':
+                    escaped += "\\0";
+                    break;
+                default:
+                    if (static_cast<unsigned char>(character) < 0x20 || static_cast<unsigned char>(character) == 0x7F)
+                    {
+                        constexpr char hex[] = "0123456789abcdef";
+                        const auto byte = static_cast<unsigned char>(character);
+                        escaped += "\\x";
+                        escaped += hex[byte >> 4];
+                        escaped += hex[byte & 0xF];
+                    }
+                    else
+                    {
+                        escaped += character;
+                    }
+                    break;
+                }
+            }
+            return escaped;
+        }
+
         void write_timeline(std::ofstream& file, const std::vector<timeline_track>& tracks, const std::vector<std::string>& names,
                             const std::vector<timeline_event>& events)
         {
@@ -403,7 +477,7 @@ namespace sogen::benchmark
             }
 
             file << "\n[timeline_events]\n";
-            file << "event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name\n";
+            file << "event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name\n";
             for (const auto& event : events)
             {
                 file << event.id << ',' << event.track_id << ',';
@@ -413,7 +487,8 @@ namespace sogen::benchmark
                 }
                 file << ',' << phase_title(event.event_phase) << ','
                      << std::chrono::duration_cast<std::chrono::nanoseconds>(event.start).count() << ','
-                     << std::chrono::duration_cast<std::chrono::nanoseconds>(event.duration).count() << ',' << event.completed << ',';
+                     << std::chrono::duration_cast<std::chrono::nanoseconds>(event.duration).count() << ',' << event.completed << ','
+                     << (event.kind == timeline_event_kind::output ? "output" : "scope") << ',';
                 write_csv_field(file, names[event.name_index]);
                 file << '\n';
             }
@@ -525,6 +600,36 @@ namespace sogen::benchmark
         add_entry(s.phase_timers[index], "syscall.dispatch.total", duration);
         add_entry(s.syscalls, name, duration);
         add_entry(s.phase_syscalls[index], name, duration);
+    }
+
+    void mark_output(const std::string_view value)
+    {
+        if (utf8_character_count(value) <= 2)
+        {
+            return;
+        }
+
+        const auto output = escape_timeline_output(value);
+        const auto now = clock::now();
+        auto& s = benchmark_state();
+        auto& thread = current_timeline_thread;
+        std::lock_guard lock{s.mutex};
+
+        const auto track_id = current_timeline_track_id(s, thread);
+        const auto event_id = s.timeline_events.size() + 1;
+        auto parent_event_id = thread.active_event_ids.empty() ? std::nullopt : std::optional{thread.active_event_ids.back()};
+        if (parent_event_id && s.timeline_events[*parent_event_id - 1].track_id != track_id)
+        {
+            parent_event_id.reset();
+        }
+        s.timeline_events.push_back({.id = event_id,
+                                     .track_id = track_id,
+                                     .parent_event_id = parent_event_id,
+                                     .name_index = intern_timeline_name(s, output),
+                                     .event_phase = s.current_phase,
+                                     .start = now - s.start,
+                                     .completed = true,
+                                     .kind = timeline_event_kind::output});
     }
 
     void install_long_run_sample_logger(x86_64_emulator& emu, module_manager& modules, memory_manager& memory, logger& log)

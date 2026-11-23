@@ -1,5 +1,6 @@
 #include "../std_include.hpp"
 #include "../emulator_utils.hpp"
+#include "../benchmark.hpp"
 #include "../io_completion_wait.hpp"
 #include "../syscall_utils.hpp"
 #include "utils/io.hpp"
@@ -1926,6 +1927,7 @@ namespace sogen
                     io_status_block.write(block);
                 }
 
+                benchmark::mark_output(temp_buffer);
                 c.win_emu.callbacks.on_stdout(temp_buffer);
 
                 return STATUS_SUCCESS;

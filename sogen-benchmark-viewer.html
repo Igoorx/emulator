@@ -561,6 +561,7 @@
 
         .timeline-canvas {
             display: grid;
+            position: relative;
             width: max-content;
             min-width: 100%;
             grid-template-columns: 180px var(--timeline-width);
@@ -744,6 +745,27 @@
         .timeline-event.no-label {
             color: transparent;
             font-size: 0;
+        }
+
+        .timeline-output-marker {
+            position: absolute;
+            z-index: 8;
+            width: 8px;
+            height: 8px;
+            background: #e0b85d;
+            clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+            cursor: help;
+            transform: translateX(-50%);
+        }
+
+        .timeline-output-line {
+            position: absolute;
+            top: 38px;
+            bottom: 0;
+            z-index: 3;
+            width: 1px;
+            background: rgba(224, 184, 93, 0.55);
+            pointer-events: none;
         }
 
         .timeline-track-content.track-color-1 .timeline-event { --event-color: #087f8c; }
@@ -1121,17 +1143,18 @@ track_id,guest_thread_id,name
 3,,Host thread 3
 
 [timeline_events]
-event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
-1,1,,startup,0,280000000,true,backend.emu.start
-2,1,1,startup,15000000,225000000,true,syscall
-3,1,2,startup,45000000,165000000,true,ioctl.execute
-4,1,3,startup,65000000,130000000,true,gpu.ioctl.total
-5,1,4,startup,90000000,80000000,true,GPU bucket timer
-6,2,,after_first_frame,1480000000,450000000,true,backend.emu.start
-7,2,6,after_first_frame,1500000000,410000000,true,syscall
-8,2,7,after_first_frame,1540000000,340000000,true,NtAllocateVirtualMemory
-9,3,,startup,600000000,3500000,true,ui.pump_events
-10,1,,after_first_frame,9000000000,400000000,true,backend.emu.start`;
+event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
+1,1,,startup,0,280000000,true,scope,backend.emu.start
+2,1,1,startup,15000000,225000000,true,scope,syscall
+3,1,2,startup,45000000,165000000,true,scope,ioctl.execute
+4,1,3,startup,65000000,130000000,true,scope,gpu.ioctl.total
+5,1,4,startup,90000000,80000000,true,scope,GPU bucket timer
+6,2,,after_first_frame,1480000000,450000000,true,scope,backend.emu.start
+7,2,6,after_first_frame,1500000000,410000000,true,scope,syscall
+8,2,7,after_first_frame,1540000000,340000000,true,scope,NtAllocateVirtualMemory
+9,3,,startup,600000000,3500000,true,scope,ui.pump_events
+10,1,,after_first_frame,9000000000,400000000,true,scope,backend.emu.start
+11,1,5,startup,120000000,0,true,output,Opening graphics context`;
 
         function parseCsvLine(line) {
             const values = [];
@@ -1226,6 +1249,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
                             trackId: row.track_id,
                             parentEventId: row.parent_event_id || null,
                             phase: row.phase || "",
+                            kind: row.kind || "scope",
                             startMs: startNs / 1e6,
                             durationMs: Math.max(0, durationNs / 1e6),
                             complete: ["true", "1"].includes((row.complete || "").toLowerCase()),
@@ -1504,6 +1528,14 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
                 if (isVisible) track.events.push(event);
             }
 
+            const outputMarkers = tracks.flatMap((track) => track.events
+                .filter((event) => event.kind === "output")
+                .map((event) => {
+                    const left = (event.startMs - range.startMs) * effectiveScale;
+                    const title = [`Output: ${event.name}`, track.name, `At: ${formatMs(event.startMs)}`].join("\n");
+                    return { left, title };
+                }));
+
             const depthCache = new Map();
             const ticks = [range.startMs];
             let tickMs = Math.ceil(range.startMs / tickStepMs) * tickStepMs;
@@ -1520,16 +1552,21 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
             const rulerMilestone = hasFirstFrameMarker
                 ? `<div class="timeline-milestone-ruler" style="left:${milestoneX}px" title="First frame at ${escapeHtml(formatMs(data.firstFrameMs))}"><span class="timeline-milestone-dot"></span><span class="${milestoneLabelClass}">First frame</span></div>`
                 : "";
+            const rulerOutputMarkers = outputMarkers.map(({ left, title }) =>
+                `<div class="timeline-output-marker" style="left:${left}px;top:35px" title="${escapeHtml(title)}" role="img" aria-label="${escapeHtml(title)}"></div>`).join("");
+            const outputLines = outputMarkers.map(({ left }) =>
+                `<div class="timeline-output-line" style="left:${labelWidth + left}px"></div>`).join("");
             const trackMilestone = hasFirstFrameMarker
                 ? `<div class="timeline-milestone-line" style="left:${milestoneX}px" title="First frame at ${escapeHtml(formatMs(data.firstFrameMs))}"></div>`
                 : "";
 
             const rows = tracks.map((track, trackIndex) => {
                 track.events.sort((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id));
-                const depths = track.events.map((event) => timelineDepth(event, allEventsById, depthCache));
+                const scopeEvents = track.events.filter((event) => event.kind !== "output");
+                const depths = scopeEvents.map((event) => timelineDepth(event, allEventsById, depthCache));
                 const laneCount = Math.max(1, ...depths.map((depth) => depth + 1));
                 const trackHeight = laneCount * 28 + 6;
-                const eventBars = track.events.map((event) => {
+                const eventBars = scopeEvents.map((event) => {
                     const eventEndMs = event.startMs + event.durationMs;
                     const visibleStartMs = Math.max(range.startMs, event.startMs);
                     const visibleEndMs = Math.min(range.endMs, eventEndMs);
@@ -1559,7 +1596,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
             }).join("");
 
             canvas.innerHTML = `<div class="timeline-ruler-label">Tracks</div>
-                <div class="timeline-ruler">${rulerTicks}${rulerMilestone}</div>${rows}`;
+                <div class="timeline-ruler">${rulerTicks}${rulerMilestone}${rulerOutputMarkers}</div>${rows}${outputLines}`;
             const visibleEventCount = tracks.reduce((count, track) => count + track.events.length, 0);
             $("timelineCount").textContent = `${integerFormat.format(visibleEventCount)} events · ${integerFormat.format(tracks.length)} tracks · ${phaseLabel(activePhase)}`;
             $("timelineScale").textContent = `${numberFormat.format(effectiveScale)} px/ms`;

@@ -1,6 +1,7 @@
 #include "../std_include.hpp"
 #include "console.hpp"
 
+#include "../benchmark.hpp"
 #include "../windows_emulator.hpp"
 #include "../io_completion_wait.hpp"
 #include <platform/console_backend.hpp>
@@ -728,12 +729,15 @@ namespace sogen
                     {
                         std::u16string output(static_cast<size_t>(text_size / sizeof(char16_t)), u'\0');
                         win_emu.emu().read_memory(text_address, output.data(), static_cast<size_t>(text_size));
-                        win_emu.callbacks.on_stdout(u16_to_u8(output));
+                        const auto utf8_output = u16_to_u8(output);
+                        benchmark::mark_output(utf8_output);
+                        win_emu.callbacks.on_stdout(utf8_output);
                     }
                     else
                     {
                         std::string output(static_cast<size_t>(text_size), '\0');
                         win_emu.emu().read_memory(text_address, output.data(), output.size());
+                        benchmark::mark_output(output);
                         win_emu.callbacks.on_stdout(output);
                     }
 
