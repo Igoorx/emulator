@@ -513,6 +513,185 @@
             text-align: center;
         }
 
+        .timeline-panel {
+            margin-bottom: 18px;
+        }
+
+        .timeline-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .timeline-control {
+            min-width: 34px;
+            min-height: 32px;
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            background: #20262b;
+            color: var(--text);
+            padding: 5px 9px;
+            cursor: pointer;
+        }
+
+        .timeline-control:hover {
+            border-color: rgba(81, 199, 217, 0.65);
+            background: #173139;
+        }
+
+        .timeline-control:disabled {
+            color: var(--soft);
+            cursor: not-allowed;
+            opacity: 0.6;
+        }
+
+        .timeline-scale {
+            min-width: 70px;
+            color: var(--muted);
+            font-size: 11px;
+            text-align: right;
+        }
+
+        .timeline-scroll {
+            max-height: 560px;
+            overflow: auto;
+            scrollbar-color: #46525b #171b1f;
+        }
+
+        .timeline-canvas {
+            display: grid;
+            width: max-content;
+            min-width: 100%;
+            grid-template-columns: 180px var(--timeline-width);
+            align-items: stretch;
+        }
+
+        .timeline-ruler-label,
+        .timeline-ruler {
+            position: sticky;
+            top: 0;
+            z-index: 4;
+            height: 42px;
+            border-bottom: 1px solid var(--line);
+            background: #1f252a;
+        }
+
+        .timeline-ruler-label {
+            left: 0;
+            z-index: 5;
+            display: flex;
+            align-items: center;
+            padding: 0 14px;
+            color: var(--muted);
+            font-size: 11px;
+            font-weight: 750;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+        }
+
+        .timeline-ruler {
+            overflow: hidden;
+            background: #1f252a;
+        }
+
+        .timeline-tick {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            width: 1px;
+            background: rgba(170, 181, 188, 0.16);
+        }
+
+        .timeline-tick-label {
+            position: absolute;
+            top: 5px;
+            left: 5px;
+            color: #d1d9de;
+            font-size: 11px;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+
+        .timeline-track-label {
+            position: sticky;
+            left: 0;
+            z-index: 2;
+            display: flex;
+            min-height: var(--track-height);
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 8px;
+            border-bottom: 1px solid rgba(50, 59, 67, 0.9);
+            background: #20262b;
+            padding: 9px 10px 8px 14px;
+            color: var(--text);
+            font-size: 12px;
+            font-weight: 700;
+        }
+
+        .timeline-track-name {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .timeline-track-count {
+            flex: 0 0 auto;
+            color: var(--soft);
+            font-size: 10px;
+            font-variant-numeric: tabular-nums;
+            font-weight: 500;
+        }
+
+        .timeline-track-content {
+            position: relative;
+            min-height: var(--track-height);
+            border-bottom: 1px solid rgba(50, 59, 67, 0.9);
+            background-color: #171b1f;
+            background-image: repeating-linear-gradient(
+                to right,
+                rgba(170, 181, 188, 0.09) 0,
+                rgba(170, 181, 188, 0.09) 1px,
+                transparent 1px,
+                transparent var(--timeline-tick-space)
+            );
+        }
+
+        .timeline-event {
+            position: absolute;
+            z-index: 1;
+            display: flex;
+            height: 22px;
+            align-items: center;
+            overflow: hidden;
+            border: 1px solid rgba(220, 255, 224, 0.16);
+            border-radius: 2px;
+            background: var(--event-color, #128d27);
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+            padding: 0 5px;
+            color: #f2fff3;
+            font-size: 11px;
+            line-height: 1;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .timeline-event.incomplete {
+            border-style: dashed;
+            background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.18) 0 3px, transparent 3px 7px);
+        }
+
+        .timeline-track-content.track-color-1 .timeline-event { --event-color: #087f8c; }
+        .timeline-track-content.track-color-2 .timeline-event { --event-color: #5867bd; }
+        .timeline-track-content.track-color-3 .timeline-event { --event-color: #8b5e9f; }
+        .timeline-track-content.track-color-4 .timeline-event { --event-color: #a66a24; }
+        .timeline-track-content.track-color-5 .timeline-event { --event-color: #3c7f62; }
+
+        .timeline-empty {
+            grid-column: 1 / -1;
+        }
+
         @media (max-width: 1120px) {
             .summary {
                 grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -598,6 +777,24 @@
             <button class="phase-tab" type="button" data-phase="after_first_frame">After first frame</button>
         </section>
         <p class="phase-note hidden" id="phaseNote"></p>
+
+        <section class="panel timeline-panel hidden" id="timelinePanel">
+            <div class="panel-header">
+                <div>
+                    <h2 class="panel-title">Execution Timeline</h2>
+                    <span class="panel-kicker" id="timelineCount"></span>
+                </div>
+                <div class="timeline-controls" aria-label="Timeline zoom controls">
+                    <button class="timeline-control" id="timelineZoomOut" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+                    <button class="timeline-control" id="timelineZoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                    <button class="timeline-control" id="timelineFit" type="button" title="Fit the selected phase" aria-label="Fit timeline">Fit</button>
+                    <span class="timeline-scale" id="timelineScale"></span>
+                </div>
+            </div>
+            <div class="timeline-scroll" id="timelineViewport">
+                <div class="timeline-canvas" id="timelineCanvas"></div>
+            </div>
+        </section>
 
         <section class="layout hidden" id="dashboard">
             <div>
@@ -735,6 +932,8 @@
         let currentData = null;
         let activePhase = "total";
         let threadFilter = "";
+        let timelineZoomPxPerMs = 1.5;
+        let timelineCurrentScale = null;
         const sortState = {
             timers: { key: "totalMs", direction: "desc" },
             syscalls: { key: "totalMs", direction: "desc" },
@@ -849,7 +1048,26 @@ count,thread_id,reason
 130,10,wait_all_objects
 130,12,wait_all_objects
 80,2,io_completion_multiple
-24,1,message_mask`;
+24,1,message_mask
+
+[timeline_tracks]
+track_id,guest_thread_id,name
+1,8,Guest thread 8
+2,12,Guest thread 12
+3,,Host thread 3
+
+[timeline_events]
+event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
+1,1,,startup,0,280000000,true,backend.emu.start
+2,1,1,startup,15000000,225000000,true,syscall
+3,1,2,startup,45000000,165000000,true,ioctl.execute
+4,1,3,startup,65000000,130000000,true,gpu.ioctl.total
+5,1,4,startup,90000000,80000000,true,GPU bucket timer
+6,2,,after_first_frame,1480000000,450000000,true,backend.emu.start
+7,2,6,after_first_frame,1500000000,410000000,true,syscall
+8,2,7,after_first_frame,1540000000,340000000,true,NtAllocateVirtualMemory
+9,3,,startup,600000000,3500000,true,ui.pump_events
+10,1,,after_first_frame,9000000000,400000000,true,backend.emu.start`;
 
         function parseCsvLine(line) {
             const values = [];
@@ -858,7 +1076,12 @@ count,thread_id,reason
             for (let i = 0; i < line.length; i += 1) {
                 const char = line[i];
                 if (char === '"') {
-                    quoted = !quoted;
+                    if (quoted && line[i + 1] === '"') {
+                        current += '"';
+                        i += 1;
+                    } else {
+                        quoted = !quoted;
+                    }
                 } else if (char === "," && !quoted) {
                     values.push(current);
                     current = "";
@@ -881,6 +1104,8 @@ count,thread_id,reason
                 syscalls: [],
                 schedulerWaits: [],
                 threadWaits: [],
+                timelineTracks: [],
+                timelineEvents: [],
                 phases: {
                     total: { timers: [], counters: [], syscalls: [], schedulerWaits: [], threadWaits: [] },
                     startup: { timers: [], counters: [], syscalls: [], schedulerWaits: [], threadWaits: [] },
@@ -918,6 +1143,33 @@ count,thread_id,reason
 
                 const values = parseCsvLine(line);
                 const row = Object.fromEntries(headers.map((header, index) => [header, values[index] ?? ""]));
+                if (section === "timeline_tracks") {
+                    if (row.track_id) {
+                        result.timelineTracks.push({
+                            id: row.track_id,
+                            guestThreadId: row.guest_thread_id || null,
+                            name: row.name || `Track ${row.track_id}`,
+                        });
+                    }
+                    continue;
+                }
+                if (section === "timeline_events") {
+                    const startNs = Number(row.start_ns);
+                    const durationNs = Number(row.duration_ns);
+                    if (row.event_id && row.track_id && Number.isFinite(startNs) && Number.isFinite(durationNs)) {
+                        result.timelineEvents.push({
+                            id: row.event_id,
+                            trackId: row.track_id,
+                            parentEventId: row.parent_event_id || null,
+                            phase: row.phase || "",
+                            startMs: startNs / 1e6,
+                            durationMs: Math.max(0, durationNs / 1e6),
+                            complete: ["true", "1"].includes((row.complete || "").toLowerCase()),
+                            name: row.name || "Unnamed event",
+                        });
+                    }
+                    continue;
+                }
                 const timerPhase = { timers: "total", timers_startup: "startup", timers_after_first_frame: "after_first_frame" }[section];
                 const syscallPhase = { top_syscalls: "total", top_syscalls_startup: "startup", top_syscalls_after_first_frame: "after_first_frame" }[section];
                 const schedulerWaitPhase = { scheduler_wait_reasons: "total", scheduler_wait_reasons_startup: "startup", scheduler_wait_reasons_after_first_frame: "after_first_frame" }[section];
@@ -1006,8 +1258,29 @@ count,thread_id,reason
             return "Total";
         }
 
+        function timelineRange(data, phase) {
+            const lastEventMs = data.timelineEvents.reduce((end, event) => Math.max(end, event.startMs + event.durationMs), 0);
+            const endMs = Math.max(data.wallMs, data.firstFrameMs || 0, lastEventMs, 1);
+            if (phase === "startup") return { startMs: 0, endMs: data.firstFrameMs || endMs };
+            if (phase === "after_first_frame") return { startMs: data.firstFrameMs || 0, endMs };
+            return { startMs: 0, endMs };
+        }
+
+        function hasTimelineEventsInRange(data, range) {
+            return data.timelineEvents.some((event) => {
+                const endMs = event.startMs + event.durationMs;
+                return event.durationMs > 0
+                    ? event.startMs < range.endMs && endMs > range.startMs
+                    : event.startMs >= range.startMs && event.startMs <= range.endMs;
+            });
+        }
+
         function phaseDataAvailable(data, phase) {
-            return Boolean(phase === "total" || data.phases[phase]?.timers.length || data.phases[phase]?.syscalls.length || data.phases[phase]?.counters.length || data.phases[phase]?.schedulerWaits.length || data.phases[phase]?.threadWaits.length);
+            if (phase === "total") return true;
+            const phaseData = data.phases[phase];
+            const hasStats = Boolean(phaseData?.timers.length || phaseData?.syscalls.length || phaseData?.counters.length || phaseData?.schedulerWaits.length || phaseData?.threadWaits.length);
+            if (phase === "after_first_frame" && !data.firstFrameMs) return false;
+            return hasStats || hasTimelineEventsInRange(data, timelineRange(data, phase));
         }
 
         function phaseView(data) {
@@ -1051,6 +1324,169 @@ count,thread_id,reason
                 }).join("")
                 : `<div class="empty">No timers found.</div>`;
             $("timerCount").textContent = `${integerFormat.format(data.timers.length)} timers`;
+        }
+
+        function escapeHtml(value) {
+            return String(value).replace(/[&<>"']/g, (character) => ({
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#39;",
+            })[character]);
+        }
+
+        function timelineDepth(event, eventsById, depthCache) {
+            if (depthCache.has(event.id)) return depthCache.get(event.id);
+
+            const path = [];
+            const seen = new Set();
+            let current = event;
+            let baseDepth = 0;
+            while (current && !seen.has(current.id)) {
+                if (depthCache.has(current.id)) {
+                    baseDepth = depthCache.get(current.id) + (path.length ? 1 : 0);
+                    break;
+                }
+                seen.add(current.id);
+                path.push(current);
+                const parent = current.parentEventId ? eventsById.get(current.parentEventId) : null;
+                current = parent && parent.trackId === event.trackId ? parent : null;
+            }
+
+            for (let index = path.length - 1; index >= 0; index -= 1) {
+                const item = path[index];
+                depthCache.set(item.id, baseDepth);
+                baseDepth += 1;
+            }
+            return depthCache.get(event.id) || 0;
+        }
+
+        function timelineTickStep(scale, durationMs) {
+            const ideal = Math.max(0.001, 100 / scale);
+            const power = 10 ** Math.floor(Math.log10(ideal));
+            const step = [1, 2, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= ideal) || 10 * power;
+            if (durationMs / step <= 1800) return step;
+
+            const cappedIdeal = durationMs / 1800;
+            const cappedPower = 10 ** Math.floor(Math.log10(cappedIdeal));
+            return [1, 2, 5, 10].map((factor) => factor * cappedPower).find((candidate) => candidate >= cappedIdeal) || 10 * cappedPower;
+        }
+
+        function timelineTimeLabel(milliseconds) {
+            return milliseconds >= 1000
+                ? `${numberFormat.format(milliseconds / 1000)} s`
+                : `${numberFormat.format(milliseconds)} ms`;
+        }
+
+        function renderTimeline(data, preserveScroll = false) {
+            const panel = $("timelinePanel");
+            const canvas = $("timelineCanvas");
+            const viewport = $("timelineViewport");
+            panel.classList.remove("hidden");
+
+            if (!data.timelineEvents.length) {
+                $("timelineCount").textContent = "No timeline events in this log";
+                canvas.innerHTML = `<div class="empty timeline-empty">This log does not contain timeline events.</div>`;
+                $("timelineZoomOut").disabled = true;
+                $("timelineZoomIn").disabled = true;
+                $("timelineFit").disabled = true;
+                $("timelineScale").textContent = "";
+                timelineCurrentScale = null;
+                return;
+            }
+
+            $("timelineZoomOut").disabled = false;
+            $("timelineZoomIn").disabled = false;
+            $("timelineFit").disabled = false;
+
+            const range = timelineRange(data, activePhase);
+            const durationMs = Math.max(0.001, range.endMs - range.startMs);
+            const labelWidth = 180;
+            const availableWidth = Math.max(240, viewport.clientWidth - labelWidth);
+            const previousCenterMs = preserveScroll && timelineCurrentScale !== null
+                ? range.startMs + (viewport.scrollLeft + availableWidth / 2) / timelineCurrentScale
+                : null;
+            const requestedScale = timelineZoomPxPerMs || availableWidth / durationMs;
+            const scale = Math.max(0.000001, Math.min(requestedScale, 2000000 / durationMs));
+            const timelineWidth = Math.max(availableWidth, Math.min(2000000, durationMs * scale));
+            const effectiveScale = timelineWidth / durationMs;
+            timelineCurrentScale = effectiveScale;
+            const tickStepMs = timelineTickStep(effectiveScale, durationMs);
+            const tickSpacing = tickStepMs * effectiveScale;
+
+            const tracks = data.timelineTracks.map((track) => ({ ...track, events: [] }));
+            const tracksById = new Map(tracks.map((track) => [track.id, track]));
+            const allEventsById = new Map(data.timelineEvents.map((event) => [event.id, event]));
+            for (const event of data.timelineEvents) {
+                let track = tracksById.get(event.trackId);
+                if (!track) {
+                    track = { id: event.trackId, guestThreadId: null, name: `Track ${event.trackId}`, events: [] };
+                    tracks.push(track);
+                    tracksById.set(event.trackId, track);
+                }
+
+                const eventEndMs = event.startMs + event.durationMs;
+                const isVisible = event.durationMs > 0
+                    ? event.startMs < range.endMs && eventEndMs > range.startMs
+                    : event.startMs >= range.startMs && event.startMs <= range.endMs;
+                if (isVisible) track.events.push(event);
+            }
+
+            const depthCache = new Map();
+            const ticks = [range.startMs];
+            let tickMs = Math.ceil(range.startMs / tickStepMs) * tickStepMs;
+            for (let count = 0; tickMs < range.endMs && count < 1800; count += 1, tickMs += tickStepMs) {
+                if (Math.abs(tickMs - range.startMs) > tickStepMs * 0.001) ticks.push(tickMs);
+            }
+
+            canvas.style.setProperty("--timeline-width", `${timelineWidth}px`);
+            canvas.style.setProperty("--timeline-tick-space", `${tickSpacing}px`);
+            const rulerTicks = ticks.map((tickMs) => {
+                const left = (tickMs - range.startMs) * effectiveScale;
+                return `<div class="timeline-tick" style="left:${left}px"><span class="timeline-tick-label">${timelineTimeLabel(tickMs)}</span></div>`;
+            }).join("");
+
+            const rows = tracks.map((track, trackIndex) => {
+                track.events.sort((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id));
+                const depths = track.events.map((event) => timelineDepth(event, allEventsById, depthCache));
+                const laneCount = Math.max(1, ...depths.map((depth) => depth + 1));
+                const trackHeight = laneCount * 28 + 6;
+                const eventBars = track.events.map((event) => {
+                    const eventEndMs = event.startMs + event.durationMs;
+                    const visibleStartMs = Math.max(range.startMs, event.startMs);
+                    const visibleEndMs = Math.min(range.endMs, eventEndMs);
+                    const left = Math.max(0, (visibleStartMs - range.startMs) * effectiveScale);
+                    const width = Math.max(2, Math.max(0, visibleEndMs - visibleStartMs) * effectiveScale);
+                    const depth = timelineDepth(event, allEventsById, depthCache);
+                    const parent = event.parentEventId ? allEventsById.get(event.parentEventId) : null;
+                    const title = [
+                        event.name,
+                        track.name,
+                        `Start: ${formatMs(event.startMs)}`,
+                        `Duration: ${formatMs(event.durationMs)}`,
+                        parent ? `Parent: ${parent.name}` : "Root event",
+                        event.complete ? "Completed" : "Still active when captured",
+                    ].join("\n");
+                    const clipped = visibleStartMs !== event.startMs || visibleEndMs !== eventEndMs;
+                    return `<div class="timeline-event${event.complete ? "" : " incomplete"}" title="${escapeHtml(title)}" style="left:${left}px;top:${depth * 28 + 3}px;width:${width}px"${clipped ? " data-clipped=\"true\"" : ""}>${escapeHtml(event.name)}</div>`;
+                }).join("");
+                const colorClass = `track-color-${trackIndex % 6}`;
+                return `<div class="timeline-track-label" style="--track-height:${trackHeight}px" title="${escapeHtml(track.name)}">
+                        <span class="timeline-track-name">${escapeHtml(track.name)}</span>
+                        <span class="timeline-track-count">${integerFormat.format(track.events.length)}</span>
+                    </div>
+                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${eventBars}</div>`;
+            }).join("");
+
+            canvas.innerHTML = `<div class="timeline-ruler-label">Tracks</div>
+                <div class="timeline-ruler">${rulerTicks}</div>${rows}`;
+            const visibleEventCount = tracks.reduce((count, track) => count + track.events.length, 0);
+            $("timelineCount").textContent = `${integerFormat.format(visibleEventCount)} events · ${integerFormat.format(tracks.length)} tracks · ${phaseLabel(activePhase)}`;
+            $("timelineScale").textContent = `${numberFormat.format(effectiveScale)} px/ms`;
+            viewport.scrollLeft = previousCenterMs === null
+                ? 0
+                : Math.max(0, (previousCenterMs - range.startMs) * effectiveScale - availableWidth / 2);
         }
 
         function renderTimerRows(target, rows, wallMs) {
@@ -1236,16 +1672,18 @@ count,thread_id,reason
             renderChart(view);
             renderTables(view);
             renderInsights(view);
+            renderTimeline(data);
         }
 
         function loadText(text, sourceName) {
             try {
                 const data = parseLog(text);
-                if (!data.timers.length && !data.syscalls.length && !data.counters.length) {
+                if (!data.timers.length && !data.syscalls.length && !data.counters.length && !data.timelineEvents.length) {
                     throw new Error("No benchmark sections found.");
                 }
                 activePhase = "total";
                 threadFilter = "";
+                timelineZoomPxPerMs = 1.5;
                 $("threadFilter").value = "";
                 render(data, sourceName);
                 setStatus(`Loaded ${sourceName}`);
@@ -1285,6 +1723,24 @@ count,thread_id,reason
         $("threadFilter").addEventListener("input", (event) => {
             threadFilter = event.target.value;
             if (currentData) renderTables(phaseView(currentData));
+        });
+
+        $("timelineZoomIn").addEventListener("click", () => {
+            if (!currentData || timelineCurrentScale === null) return;
+            timelineZoomPxPerMs = Math.min(500, timelineCurrentScale * 1.5);
+            renderTimeline(currentData, true);
+        });
+
+        $("timelineZoomOut").addEventListener("click", () => {
+            if (!currentData || timelineCurrentScale === null) return;
+            timelineZoomPxPerMs = Math.max(0.000001, timelineCurrentScale / 1.5);
+            renderTimeline(currentData, true);
+        });
+
+        $("timelineFit").addEventListener("click", () => {
+            if (!currentData) return;
+            timelineZoomPxPerMs = null;
+            renderTimeline(currentData);
         });
 
         document.addEventListener("click", (event) => {
