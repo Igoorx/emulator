@@ -713,6 +713,7 @@
             position: absolute;
             z-index: 1;
             display: flex;
+            min-width: 0;
             height: 22px;
             align-items: center;
             overflow: hidden;
@@ -731,6 +732,18 @@
         .timeline-event.incomplete {
             border-style: dashed;
             background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.18) 0 3px, transparent 3px 7px);
+        }
+
+        .timeline-event.compact {
+            border: 0;
+            border-radius: 0;
+            padding: 0;
+            box-shadow: none;
+        }
+
+        .timeline-event.no-label {
+            color: transparent;
+            font-size: 0;
         }
 
         .timeline-track-content.track-color-1 .timeline-event { --event-color: #087f8c; }
@@ -1521,7 +1534,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
                     const visibleStartMs = Math.max(range.startMs, event.startMs);
                     const visibleEndMs = Math.min(range.endMs, eventEndMs);
                     const left = Math.max(0, (visibleStartMs - range.startMs) * effectiveScale);
-                    const width = Math.max(2, Math.max(0, visibleEndMs - visibleStartMs) * effectiveScale);
+                    const width = Math.max(0, visibleEndMs - visibleStartMs) * effectiveScale;
                     const depth = timelineDepth(event, allEventsById, depthCache);
                     const parent = event.parentEventId ? allEventsById.get(event.parentEventId) : null;
                     const title = [
@@ -1533,7 +1546,9 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
                         event.complete ? "Completed" : "Still active when captured",
                     ].join("\n");
                     const clipped = visibleStartMs !== event.startMs || visibleEndMs !== eventEndMs;
-                    return `<div class="timeline-event${event.complete ? "" : " incomplete"}" title="${escapeHtml(title)}" style="left:${left}px;top:${depth * 28 + 3}px;width:${width}px"${clipped ? " data-clipped=\"true\"" : ""}>${escapeHtml(event.name)}</div>`;
+                    const compactClass = width < 14 ? " compact" : "";
+                    const labelClass = width <= 14 ? " no-label" : "";
+                    return `<div class="timeline-event${event.complete ? "" : " incomplete"}${compactClass}${labelClass}" title="${escapeHtml(title)}" style="left:${left}px;top:${depth * 28 + 3}px;width:${width}px"${clipped ? " data-clipped=\"true\"" : ""}>${escapeHtml(event.name)}</div>`;
                 }).join("");
                 const colorClass = `track-color-${trackIndex % 6}`;
                 return `<div class="timeline-track-label" style="--track-height:${trackHeight}px" title="${escapeHtml(track.name)}">
