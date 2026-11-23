@@ -19,6 +19,7 @@
             --gold: #e0b85d;
             --red: #df746d;
             --blue: #83a8ec;
+            --milestone: #d946ef;
             --bar: #4ca8b8;
             --bar-2: #6fa8e9;
             --shadow: 0 18px 60px rgba(0, 0, 0, 0.35);
@@ -594,6 +595,46 @@
             background: #1f252a;
         }
 
+        .timeline-milestone-ruler {
+            position: absolute;
+            top: 0;
+            bottom: -1px;
+            z-index: 6;
+            width: 2px;
+            background: var(--milestone);
+            pointer-events: none;
+        }
+
+        .timeline-milestone-dot {
+            position: absolute;
+            bottom: 0;
+            left: -3px;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--milestone);
+        }
+
+        .timeline-milestone-label {
+            position: absolute;
+            top: 20px;
+            left: 7px;
+            border-radius: 3px;
+            background: var(--milestone);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+            padding: 3px 7px;
+            color: #fff;
+            font-size: 11px;
+            font-weight: 750;
+            line-height: 1.2;
+            white-space: nowrap;
+        }
+
+        .timeline-milestone-label.before {
+            left: -7px;
+            transform: translateX(-100%);
+        }
+
         .timeline-tick {
             position: absolute;
             top: 0;
@@ -656,6 +697,16 @@
                 transparent 1px,
                 transparent var(--timeline-tick-space)
             );
+        }
+
+        .timeline-milestone-line {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            z-index: 2;
+            width: 2px;
+            background: var(--milestone);
+            pointer-events: none;
         }
 
         .timeline-event {
@@ -1414,6 +1465,13 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
             timelineCurrentScale = effectiveScale;
             const tickStepMs = timelineTickStep(effectiveScale, durationMs);
             const tickSpacing = tickStepMs * effectiveScale;
+            const hasFirstFrameMarker = Number.isFinite(data.firstFrameMs)
+                && data.firstFrameMs >= range.startMs
+                && data.firstFrameMs <= range.endMs;
+            const milestoneX = hasFirstFrameMarker
+                ? Math.min(timelineWidth - 1, Math.max(0, (data.firstFrameMs - range.startMs) * effectiveScale))
+                : null;
+            const milestoneLabelClass = milestoneX > timelineWidth - 110 ? "timeline-milestone-label before" : "timeline-milestone-label";
 
             const tracks = data.timelineTracks.map((track) => ({ ...track, events: [] }));
             const tracksById = new Map(tracks.map((track) => [track.id, track]));
@@ -1446,6 +1504,12 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
                 const left = (tickMs - range.startMs) * effectiveScale;
                 return `<div class="timeline-tick" style="left:${left}px"><span class="timeline-tick-label">${timelineTimeLabel(tickMs)}</span></div>`;
             }).join("");
+            const rulerMilestone = hasFirstFrameMarker
+                ? `<div class="timeline-milestone-ruler" style="left:${milestoneX}px" title="First frame at ${escapeHtml(formatMs(data.firstFrameMs))}"><span class="timeline-milestone-dot"></span><span class="${milestoneLabelClass}">First frame</span></div>`
+                : "";
+            const trackMilestone = hasFirstFrameMarker
+                ? `<div class="timeline-milestone-line" style="left:${milestoneX}px" title="First frame at ${escapeHtml(formatMs(data.firstFrameMs))}"></div>`
+                : "";
 
             const rows = tracks.map((track, trackIndex) => {
                 track.events.sort((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id));
@@ -1476,11 +1540,11 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name
                         <span class="timeline-track-name">${escapeHtml(track.name)}</span>
                         <span class="timeline-track-count">${integerFormat.format(track.events.length)}</span>
                     </div>
-                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${eventBars}</div>`;
+                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${trackMilestone}${eventBars}</div>`;
             }).join("");
 
             canvas.innerHTML = `<div class="timeline-ruler-label">Tracks</div>
-                <div class="timeline-ruler">${rulerTicks}</div>${rows}`;
+                <div class="timeline-ruler">${rulerTicks}${rulerMilestone}</div>${rows}`;
             const visibleEventCount = tracks.reduce((count, track) => count + track.events.length, 0);
             $("timelineCount").textContent = `${integerFormat.format(visibleEventCount)} events · ${integerFormat.format(tracks.length)} tracks · ${phaseLabel(activePhase)}`;
             $("timelineScale").textContent = `${numberFormat.format(effectiveScale)} px/ms`;
