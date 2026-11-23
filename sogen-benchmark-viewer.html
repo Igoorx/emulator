@@ -714,7 +714,7 @@
             position: absolute;
             z-index: 1;
             display: flex;
-            min-width: 0;
+            min-width: 1px;
             height: 22px;
             align-items: center;
             overflow: hidden;
@@ -745,6 +745,15 @@
         .timeline-event.no-label {
             color: transparent;
             font-size: 0;
+        }
+
+        .timeline-event-aggregate {
+            border: 0;
+            border-radius: 0;
+            background: var(--event-color);
+            box-shadow: none;
+            cursor: help;
+            opacity: 0.8;
         }
 
         .timeline-output-marker {
@@ -1563,16 +1572,41 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
             const rows = tracks.map((track, trackIndex) => {
                 track.events.sort((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id));
                 const scopeEvents = track.events.filter((event) => event.kind !== "output");
-                const depths = scopeEvents.map((event) => timelineDepth(event, allEventsById, depthCache));
-                const laneCount = Math.max(1, ...depths.map((depth) => depth + 1));
+                let laneCount = 1;
+                for (const event of scopeEvents) {
+                    laneCount = Math.max(laneCount, timelineDepth(event, allEventsById, depthCache) + 1);
+                }
                 const trackHeight = laneCount * 28 + 6;
-                const eventBars = scopeEvents.map((event) => {
+                const narrowEventGroups = new Map();
+                const eventBarHtml = [];
+                for (const event of scopeEvents) {
                     const eventEndMs = event.startMs + event.durationMs;
                     const visibleStartMs = Math.max(range.startMs, event.startMs);
                     const visibleEndMs = Math.min(range.endMs, eventEndMs);
                     const left = Math.max(0, (visibleStartMs - range.startMs) * effectiveScale);
                     const width = Math.max(0, visibleEndMs - visibleStartMs) * effectiveScale;
                     const depth = timelineDepth(event, allEventsById, depthCache);
+
+                    if (event.durationMs * effectiveScale < 1) {
+                        const pixel = Math.min(Math.floor(left), Math.ceil(timelineWidth) - 1);
+                        const key = `${depth}:${pixel}`;
+                        let group = narrowEventGroups.get(key);
+                        if (!group) {
+                            group = { depth, pixel, count: 0, singleEvent: null, names: new Map(), otherCount: 0 };
+                            narrowEventGroups.set(key, group);
+                        }
+                        group.count += 1;
+                        group.singleEvent = group.count === 1 ? event : null;
+                        if (group.names.has(event.name)) {
+                            group.names.set(event.name, group.names.get(event.name) + 1);
+                        } else if (group.names.size < 5) {
+                            group.names.set(event.name, 1);
+                        } else {
+                            group.otherCount += 1;
+                        }
+                        continue;
+                    }
+
                     const parent = event.parentEventId ? allEventsById.get(event.parentEventId) : null;
                     const title = [
                         event.name,
@@ -1585,8 +1619,38 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
                     const clipped = visibleStartMs !== event.startMs || visibleEndMs !== eventEndMs;
                     const compactClass = width < 14 ? " compact" : "";
                     const labelClass = width <= 14 ? " no-label" : "";
-                    return `<div class="timeline-event${event.complete ? "" : " incomplete"}${compactClass}${labelClass}" title="${escapeHtml(title)}" style="left:${left}px;top:${depth * 28 + 3}px;width:${width}px"${clipped ? " data-clipped=\"true\"" : ""}>${escapeHtml(event.name)}</div>`;
+                    eventBarHtml.push(`<div class="timeline-event${event.complete ? "" : " incomplete"}${compactClass}${labelClass}" title="${escapeHtml(title)}" style="left:${left}px;top:${depth * 28 + 3}px;width:${width}px"${clipped ? " data-clipped=\"true\"" : ""}>${escapeHtml(event.name)}</div>`);
+                }
+                const aggregateBarHtml = Array.from(narrowEventGroups.values(), (group) => {
+                    if (group.count === 1) {
+                        const event = group.singleEvent;
+                        const parent = event.parentEventId ? allEventsById.get(event.parentEventId) : null;
+                        const eventTitle = [
+                            event.name,
+                            track.name,
+                            `Start: ${formatMs(event.startMs)}`,
+                            `Duration: ${formatMs(event.durationMs)}`,
+                            parent ? `Parent: ${parent.name}` : "Root event",
+                            event.complete ? "Completed" : "Still active when captured",
+                        ].join("\n");
+                        const eventEndMs = event.startMs + event.durationMs;
+                        const clipped = event.startMs < range.startMs || eventEndMs > range.endMs;
+                        return `<div class="timeline-event${event.complete ? "" : " incomplete"} compact no-label" title="${escapeHtml(eventTitle)}" style="left:${group.pixel}px;top:${group.depth * 28 + 3}px;width:1px"${clipped ? " data-clipped=\"true\"" : ""}></div>`;
+                    }
+                    const binStartMs = range.startMs + group.pixel / effectiveScale;
+                    const binEndMs = Math.min(range.endMs, range.startMs + (group.pixel + 1) / effectiveScale);
+                    const names = Array.from(group.names, ([name, count]) => count > 1 ? `${name} ×${count}` : name);
+                    if (group.otherCount) names.push(`${group.otherCount} other events`);
+                    const title = [
+                        `${group.count} short events (under 1 px at this zoom)`,
+                        track.name,
+                        `Time bin: ${formatMs(binStartMs)} – ${formatMs(binEndMs)}`,
+                        `Events: ${names.join(", ")}`,
+                        "Zoom in to see individual events.",
+                    ].join("\n");
+                    return `<div class="timeline-event timeline-event-aggregate compact no-label" title="${escapeHtml(title)}" style="left:${group.pixel}px;top:${group.depth * 28 + 3}px;width:1px"></div>`;
                 }).join("");
+                const eventBars = aggregateBarHtml + eventBarHtml.join("");
                 const colorClass = `track-color-${trackIndex % 6}`;
                 return `<div class="timeline-track-label" style="--track-height:${trackHeight}px" title="${escapeHtml(track.name)}">
                         <span class="timeline-track-name">${escapeHtml(track.name)}</span>
