@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <map>
 #include <sstream>
 
 namespace sogen::benchmark
@@ -44,6 +45,40 @@ namespace sogen::benchmark
             clock::duration total{};
             clock::duration max{};
         };
+
+        struct timeline_track
+        {
+            uint64_t id{};
+            std::optional<uint64_t> guest_thread_id{};
+            std::string name{};
+        };
+
+        struct timeline_event
+        {
+            uint64_t id{};
+            uint64_t track_id{};
+            std::optional<uint64_t> parent_event_id{};
+            size_t name_index{};
+            phase event_phase{};
+            clock::duration start{};
+            clock::duration duration{};
+            bool completed{};
+        };
+
+        struct timeline_thread_context
+        {
+            uint64_t host_track_id{};
+            std::optional<uint64_t> guest_thread_id{};
+            std::vector<uint64_t> active_event_ids{};
+        };
+
+        struct timeline_scope
+        {
+            uint64_t event_id{};
+            phase event_phase{};
+        };
+
+        thread_local timeline_thread_context current_timeline_thread{};
 
         class benchmarking_ui_backend final : public ui_backend
         {
@@ -176,12 +211,102 @@ namespace sogen::benchmark
             std::unordered_map<std::string, entry> syscalls{};
             std::array<std::unordered_map<std::string, entry>, 2> phase_timers{};
             std::array<std::unordered_map<std::string, entry>, 2> phase_syscalls{};
+            std::vector<timeline_track> timeline_tracks{};
+            std::unordered_map<uint64_t, uint64_t> guest_thread_track_ids{};
+            std::map<std::string, size_t, std::less<>> timeline_name_indices{};
+            std::vector<std::string> timeline_names{};
+            std::vector<timeline_event> timeline_events{};
         };
 
         state& benchmark_state()
         {
             static auto* instance = new state();
             return *instance;
+        }
+
+        size_t intern_timeline_name(state& s, const std::string_view name)
+        {
+            if (const auto it = s.timeline_name_indices.find(name); it != s.timeline_name_indices.end())
+            {
+                return it->second;
+            }
+
+            const auto index = s.timeline_names.size();
+            s.timeline_names.emplace_back(name);
+            s.timeline_name_indices.emplace(s.timeline_names.back(), index);
+            return index;
+        }
+
+        uint64_t current_timeline_track_id(state& s, timeline_thread_context& thread)
+        {
+            if (thread.guest_thread_id)
+            {
+                if (const auto it = s.guest_thread_track_ids.find(*thread.guest_thread_id); it != s.guest_thread_track_ids.end())
+                {
+                    return it->second;
+                }
+
+                const auto track_id = s.timeline_tracks.size() + 1;
+                s.timeline_tracks.push_back({.id = track_id,
+                                             .guest_thread_id = *thread.guest_thread_id,
+                                             .name = "Guest thread " + std::to_string(*thread.guest_thread_id)});
+                s.guest_thread_track_ids.emplace(*thread.guest_thread_id, track_id);
+                return track_id;
+            }
+
+            if (thread.host_track_id == 0)
+            {
+                thread.host_track_id = s.timeline_tracks.size() + 1;
+                s.timeline_tracks.push_back({.id = thread.host_track_id,
+                                             .guest_thread_id = std::nullopt,
+                                             .name = "Host thread " + std::to_string(thread.host_track_id)});
+            }
+
+            return thread.host_track_id;
+        }
+
+        timeline_scope begin_timeline_event(const std::string_view name, const clock::time_point start)
+        {
+            auto& s = benchmark_state();
+            auto& thread = current_timeline_thread;
+            std::lock_guard lock{s.mutex};
+            const auto event_phase = s.current_phase;
+
+            const auto track_id = current_timeline_track_id(s, thread);
+            const auto event_id = s.timeline_events.size() + 1;
+            auto parent_event_id = thread.active_event_ids.empty() ? std::nullopt : std::optional{thread.active_event_ids.back()};
+            if (parent_event_id && s.timeline_events[*parent_event_id - 1].track_id != track_id)
+            {
+                parent_event_id.reset();
+            }
+            s.timeline_events.push_back({
+                .id = event_id,
+                .track_id = track_id,
+                .parent_event_id = parent_event_id,
+                .name_index = intern_timeline_name(s, name),
+                .event_phase = event_phase,
+                .start = start - s.start,
+            });
+            thread.active_event_ids.push_back(event_id);
+            return {.event_id = event_id, .event_phase = event_phase};
+        }
+
+        void finish_timeline_event(state& s, const uint64_t event_id, const clock::time_point end)
+        {
+            auto& thread = current_timeline_thread;
+            if (!thread.active_event_ids.empty() && thread.active_event_ids.back() == event_id)
+            {
+                thread.active_event_ids.pop_back();
+            }
+
+            if (event_id == 0 || event_id > s.timeline_events.size())
+            {
+                return;
+            }
+
+            auto& event = s.timeline_events[event_id - 1];
+            event.duration = end - s.start - event.start;
+            event.completed = true;
         }
 
         size_t phase_index(const phase value)
@@ -192,13 +317,6 @@ namespace sogen::benchmark
         const char* phase_title(const phase value)
         {
             return value == phase::startup ? "startup" : "after_first_frame";
-        }
-
-        phase current_phase()
-        {
-            auto& s = benchmark_state();
-            std::lock_guard lock{s.mutex};
-            return s.current_phase;
         }
 
         double to_ms(const clock::duration duration)
@@ -244,6 +362,63 @@ namespace sogen::benchmark
             }
         }
 
+        void write_csv_field(std::ofstream& file, const std::string_view value)
+        {
+            if (value.find_first_of(",\"\r\n") == std::string_view::npos)
+            {
+                file << value;
+                return;
+            }
+
+            file << '"';
+            for (const auto character : value)
+            {
+                if (character == '"')
+                {
+                    file << "\"\"";
+                }
+                else
+                {
+                    file << character;
+                }
+            }
+            file << '"';
+        }
+
+        void write_timeline(std::ofstream& file, const std::vector<timeline_track>& tracks, const std::vector<std::string>& names,
+                            const std::vector<timeline_event>& events)
+        {
+            file << "\n[timeline_tracks]\n";
+            file << "track_id,guest_thread_id,name\n";
+            for (const auto& track : tracks)
+            {
+                file << track.id << ',';
+                if (track.guest_thread_id)
+                {
+                    file << *track.guest_thread_id;
+                }
+                file << ',';
+                write_csv_field(file, track.name);
+                file << '\n';
+            }
+
+            file << "\n[timeline_events]\n";
+            file << "event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,name\n";
+            for (const auto& event : events)
+            {
+                file << event.id << ',' << event.track_id << ',';
+                if (event.parent_event_id)
+                {
+                    file << *event.parent_event_id;
+                }
+                file << ',' << phase_title(event.event_phase) << ','
+                     << std::chrono::duration_cast<std::chrono::nanoseconds>(event.start).count() << ','
+                     << std::chrono::duration_cast<std::chrono::nanoseconds>(event.duration).count() << ',' << event.completed << ',';
+                write_csv_field(file, names[event.name_index]);
+                file << '\n';
+            }
+        }
+
         struct reporter
         {
             reporter()
@@ -258,12 +433,15 @@ namespace sogen::benchmark
                 std::vector<std::pair<std::string, entry>> syscalls;
                 std::array<std::vector<std::pair<std::string, entry>>, 2> phase_timers;
                 std::array<std::vector<std::pair<std::string, entry>>, 2> phase_syscalls;
+                std::vector<timeline_track> timeline_tracks;
+                std::vector<std::string> timeline_names;
+                std::vector<timeline_event> timeline_events;
                 bool first_frame_presented = false;
                 clock::time_point first_frame_time{};
 
                 {
                     std::lock_guard lock{s.mutex};
-                    if (s.timers.empty() && s.syscalls.empty())
+                    if (s.timers.empty() && s.syscalls.empty() && s.timeline_events.empty())
                     {
                         return;
                     }
@@ -277,7 +455,22 @@ namespace sogen::benchmark
                     }
                     first_frame_presented = s.first_frame_presented;
                     first_frame_time = s.first_frame_time;
+                    timeline_tracks = s.timeline_tracks;
+                    timeline_names = s.timeline_names;
+                    timeline_events = s.timeline_events;
                 }
+
+                std::ranges::sort(timeline_events, [](const auto& a, const auto& b) {
+                    if (a.track_id != b.track_id)
+                    {
+                        return a.track_id < b.track_id;
+                    }
+                    if (a.start != b.start)
+                    {
+                        return a.start < b.start;
+                    }
+                    return a.id < b.id;
+                });
 
                 std::ofstream file("sogen-benchmark.log", std::ios::out | std::ios::trunc);
                 if (!file)
@@ -305,6 +498,8 @@ namespace sogen::benchmark
                     write_timer_table(file, ("timers_" + title).c_str(), phase_timers[index], phase_timers[index].size());
                     write_timer_table(file, ("top_syscalls_" + title).c_str(), phase_syscalls[index], 40);
                 }
+
+                write_timeline(file, timeline_tracks, timeline_names, timeline_events);
             }
         };
 
@@ -390,34 +585,53 @@ namespace sogen::benchmark
         s.current_phase = phase::after_first_frame;
     }
 
+    guest_thread_scope::guest_thread_scope(const uint64_t thread_id)
+        : previous_thread_id_(current_timeline_thread.guest_thread_id)
+    {
+        current_timeline_thread.guest_thread_id = thread_id;
+    }
+
+    guest_thread_scope::~guest_thread_scope()
+    {
+        current_timeline_thread.guest_thread_id = this->previous_thread_id_;
+    }
+
     scoped_timer::scoped_timer(const std::string_view name)
         : name_(name),
-          start_(clock::now()),
-          phase_(current_phase())
+          start_(clock::now())
     {
+        const auto scope = begin_timeline_event(this->name_, this->start_);
+        this->phase_ = scope.event_phase;
+        this->timeline_event_id_ = scope.event_id;
     }
 
     scoped_timer::~scoped_timer()
     {
+        const auto end = clock::now();
         auto& s = benchmark_state();
         std::lock_guard lock{s.mutex};
-        const auto duration = clock::now() - this->start_;
+        finish_timeline_event(s, this->timeline_event_id_, end);
+        const auto duration = end - this->start_;
         add_entry(s.timers, this->name_, duration);
         add_entry(s.phase_timers[phase_index(this->phase_)], this->name_, duration);
     }
 
     syscall_timer::syscall_timer(const std::string_view name)
         : name_(name),
-          start_(clock::now()),
-          phase_(current_phase())
+          start_(clock::now())
     {
+        const auto scope = begin_timeline_event(this->name_, this->start_);
+        this->phase_ = scope.event_phase;
+        this->timeline_event_id_ = scope.event_id;
     }
 
     syscall_timer::~syscall_timer()
     {
+        const auto end = clock::now();
         auto& s = benchmark_state();
         std::lock_guard lock{s.mutex};
-        const auto duration = clock::now() - this->start_;
+        finish_timeline_event(s, this->timeline_event_id_, end);
+        const auto duration = end - this->start_;
         const auto index = phase_index(this->phase_);
         add_entry(s.timers, "syscall.dispatch.total", duration);
         add_entry(s.phase_timers[index], "syscall.dispatch.total", duration);

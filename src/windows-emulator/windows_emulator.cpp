@@ -1240,8 +1240,13 @@ namespace sogen
 
             // Guest code executes with the kernel lock released; hook callbacks
             // (syscalls, exceptions, exec hooks) re-acquire it on VM exit.
+            const auto guest_thread_id = vcpu.thread().id;
             lock.unlock();
-            vcpu.cpu.start();
+            {
+                benchmark::guest_thread_scope guest_thread{guest_thread_id};
+                benchmark::scoped_timer backend_timer{"backend.emu.start"};
+                vcpu.cpu.start();
+            }
             lock.lock();
 
             if (!vcpu.switch_thread && !vcpu.cpu.has_violation())
@@ -2194,8 +2199,10 @@ namespace sogen
 
             // Guest code executes with the kernel lock released; hook callbacks
             // (syscalls, exceptions, exec hooks) re-acquire it on VM exit.
+            const auto guest_thread_id = vcpu.thread().id;
             lock.unlock();
             {
+                benchmark::guest_thread_scope guest_thread{guest_thread_id};
                 benchmark::scoped_timer backend_timer{"backend.emu.start"};
                 vcpu.cpu.start(count);
             }

@@ -4,6 +4,7 @@
 #include "std_include.hpp"
 
 #include <arch_emulator.hpp>
+#include <optional>
 
 namespace sogen
 {
@@ -29,6 +30,21 @@ namespace sogen::benchmark
     void install_long_run_sample_logger(x86_64_emulator& emu, module_manager& modules, memory_manager& memory, logger& log);
     std::unique_ptr<ui_backend> wrap_ui_backend(std::unique_ptr<ui_backend> inner);
 
+    class guest_thread_scope
+    {
+      public:
+        explicit guest_thread_scope(uint64_t thread_id);
+        ~guest_thread_scope();
+
+        guest_thread_scope(guest_thread_scope&&) = delete;
+        guest_thread_scope(const guest_thread_scope&) = delete;
+        guest_thread_scope& operator=(guest_thread_scope&&) = delete;
+        guest_thread_scope& operator=(const guest_thread_scope&) = delete;
+
+      private:
+        std::optional<uint64_t> previous_thread_id_{};
+    };
+
     class scoped_timer
     {
       public:
@@ -43,7 +59,8 @@ namespace sogen::benchmark
       private:
         std::string_view name_;
         clock::time_point start_;
-        phase phase_;
+        phase phase_{};
+        uint64_t timeline_event_id_{};
     };
 
     class syscall_timer
@@ -60,7 +77,8 @@ namespace sogen::benchmark
       private:
         std::string_view name_;
         clock::time_point start_;
-        phase phase_;
+        phase phase_{};
+        uint64_t timeline_event_id_{};
     };
 }
 #endif
