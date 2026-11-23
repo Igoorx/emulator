@@ -1,6 +1,7 @@
 #include "std_include.hpp"
 #include "syscall_dispatcher.hpp"
 #include "syscall_utils.hpp"
+#include "benchmark.hpp"
 
 #include <utils/string.hpp>
 
@@ -86,6 +87,7 @@ namespace sogen
 
         const auto entry = this->handlers_.find(syscall_id);
         const auto* syscall_name = (entry != this->handlers_.end()) ? entry->second.name.c_str() : "<unknown>";
+        const benchmark::syscall_timer syscall_benchmark{syscall_name};
 
         const syscall_context c{
             .win_emu = win_emu,
@@ -179,6 +181,7 @@ namespace sogen
                                                             completion_state* completion_state, const user_callback_result& callback_result,
                                                             const uint64_t trap_stack_pointer)
     {
+        benchmark::scoped_timer timer{"callback.completion"};
         auto& emu = vcpu.cpu;
 
         const syscall_context c{.win_emu = win_emu,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "benchmark.hpp"
 #include "syscall_utils.hpp"
 
 namespace sogen

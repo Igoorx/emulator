@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <vector>
 
+#include "cpu_diagnostics.hpp"
+
 namespace sogen
 {
 
@@ -19,6 +21,10 @@ namespace sogen
 
         virtual void start(size_t count = 0) = 0;
         virtual void stop() = 0;
+
+        virtual void set_long_run_sample_callback(long_run_sample_callback)
+        {
+        }
 
         virtual size_t read_raw_register(int reg, void* value, size_t size) = 0;
         virtual size_t write_raw_register(int reg, const void* value, size_t size) = 0;

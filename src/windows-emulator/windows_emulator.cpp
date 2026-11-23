@@ -12,6 +12,7 @@
 
 #include "exception_dispatch.hpp"
 #include "apiset/apiset.hpp"
+#include "benchmark.hpp"
 #include "syscall_dispatcher.hpp"
 #include "io_completion_wait.hpp"
 #include "syscall_utils.hpp"
@@ -25,6 +26,7 @@ namespace sogen
 
     constexpr auto MAX_INSTRUCTIONS_PER_TIME_SLICE = 0x20000;
     constexpr auto MAX_BASIC_BLOCKS_PER_TIME_SLICE = 0x8000;
+    constexpr auto WHP_HOST_PREEMPTION_INTERVAL = 1ms;
 
     namespace
     {
@@ -785,12 +787,16 @@ namespace sogen
 
         std::unique_ptr<ui_backend> get_ui_backend(emulator_interfaces& interfaces)
         {
+            std::unique_ptr<ui_backend> backend;
             if (interfaces.ui)
             {
-                return std::move(interfaces.ui);
+                backend = std::move(interfaces.ui);
             }
-
-            return create_default_ui_backend();
+            else
+            {
+                backend = create_default_ui_backend();
+            }
+            return benchmark::wrap_ui_backend(std::move(backend));
         }
 
         std::unique_ptr<audio_backend> get_audio_backend(emulator_interfaces& interfaces)
@@ -1002,11 +1008,19 @@ namespace sogen
             this->map_port(mapping.first, mapping.second);
         }
 
+        if (auto* x64 = dynamic_cast<x86_64_emulator*>(this->emu_.get()))
+        {
+            benchmark::install_long_run_sample_logger(*x64, this->mod_manager, this->memory, this->log);
+        }
         this->setup_hooks();
     }
 
     windows_emulator::~windows_emulator()
     {
+        if (auto* x64 = dynamic_cast<x86_64_emulator*>(this->emu_.get()))
+        {
+            x64->set_long_run_sample_callback({});
+        }
         this->process.abandon_shared_mutants();
     }
 
@@ -2016,6 +2030,7 @@ namespace sogen
 
     void windows_emulator::start(size_t count)
     {
+        benchmark::scoped_timer start_timer{"emulator.start.total"};
         this->should_stop = false;
         this->last_stop_reason_ = stop_reason::none;
         this->last_stop_detail_.clear();
@@ -2082,7 +2097,7 @@ namespace sogen
                 while (!this->should_stop)
                 {
                     std::unique_lock lock{interrupt_mutex};
-                    interrupt_cond.wait_for(lock, std::chrono::milliseconds(20), [&] {
+                    interrupt_cond.wait_for(lock, WHP_HOST_PREEMPTION_INTERVAL, [&] {
                         return this->should_stop.load(); //
                     });
 
@@ -2180,7 +2195,10 @@ namespace sogen
             // Guest code executes with the kernel lock released; hook callbacks
             // (syscalls, exceptions, exec hooks) re-acquire it on VM exit.
             lock.unlock();
-            vcpu.cpu.start(count);
+            {
+                benchmark::scoped_timer backend_timer{"backend.emu.start"};
+                vcpu.cpu.start(count);
+            }
             lock.lock();
 
             if (!vcpu.switch_thread && !vcpu.cpu.has_violation())

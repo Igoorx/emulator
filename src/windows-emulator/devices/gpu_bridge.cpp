@@ -1,7 +1,12 @@
 #include "../std_include.hpp"
 #include "gpu_bridge.hpp"
 #include "vulkan_host.hpp"
+#include "../benchmark.hpp"
 #include "../windows_emulator.hpp"
+
+#include <windows.h>
+
+#include <cstdio>
 
 #include <gpu_bridge_protocol.hpp>
 
@@ -72,6 +77,51 @@ namespace sogen
             return builtin_atomic_ref<T>{word};
         }
 #endif
+        struct gpu_benchmark_bucket
+        {
+            const char* counter;
+            const char* timer;
+        };
+
+        gpu_benchmark_bucket get_gpu_benchmark_bucket(const ULONG code)
+        {
+            switch (code)
+            {
+            case gpu_bridge::ioctl_queue_present:
+                return {"gpu.ioctl.queue_present.calls", "gpu.ioctl.queue_present"};
+            case gpu_bridge::ioctl_queue_submit:
+            case gpu_bridge::ioctl_queue_submit2:
+                return {"gpu.ioctl.queue_submit.calls", "gpu.ioctl.queue_submit"};
+            case gpu_bridge::ioctl_record_commands:
+                return {"gpu.ioctl.record_commands.calls", "gpu.ioctl.record_commands"};
+            case gpu_bridge::ioctl_wait_semaphores:
+            case gpu_bridge::ioctl_queue_wait_idle:
+            case gpu_bridge::ioctl_device_wait_idle:
+            case gpu_bridge::ioctl_get_fence_status:
+                return {"gpu.ioctl.wait_idle.calls", "gpu.ioctl.wait_idle"};
+            case gpu_bridge::ioctl_download_memory:
+            case gpu_bridge::ioctl_upload_memory:
+            case gpu_bridge::ioctl_map_memory_direct:
+            case gpu_bridge::ioctl_unmap_memory_direct:
+            case gpu_bridge::ioctl_flush_mapped_memory_direct:
+            case gpu_bridge::ioctl_invalidate_mapped_memory_direct:
+                return {"gpu.ioctl.memory_transfer.calls", "gpu.ioctl.memory_transfer"};
+            case gpu_bridge::ioctl_create_graphics_pipeline:
+            case gpu_bridge::ioctl_create_compute_pipeline:
+            case gpu_bridge::ioctl_create_pipeline_layout:
+            case gpu_bridge::ioctl_create_shader_module:
+            case gpu_bridge::ioctl_create_render_pass:
+            case gpu_bridge::ioctl_create_framebuffer:
+                return {"gpu.ioctl.pipeline_setup.calls", "gpu.ioctl.pipeline_setup"};
+            case gpu_bridge::ioctl_create_swapchain:
+            case gpu_bridge::ioctl_destroy_swapchain:
+            case gpu_bridge::ioctl_get_swapchain_images:
+            case gpu_bridge::ioctl_acquire_next_image:
+                return {"gpu.ioctl.swapchain.calls", "gpu.ioctl.swapchain"};
+            default:
+                return {"gpu.ioctl.other.calls", "gpu.ioctl.other"};
+            }
+        }
 
         // Host endpoint of the GPU paravirtualization bridge. The guest reaches it by opening
         // \\.\SogenGpu and issuing IOCTLs; each control code maps to one bridge command, with the
@@ -92,6 +142,10 @@ namespace sogen
 
             NTSTATUS io_control(windows_emulator& win_emu, const io_device_context& context) override
             {
+                const auto bucket = get_gpu_benchmark_bucket(context.io_control_code);
+                benchmark::scoped_timer total_timer{"gpu.ioctl.total"};
+                benchmark::scoped_timer bucket_timer{bucket.timer};
+
                 // The bridge thread runs the command ring without the kernel lock; vulkan_ is shared with it under this.
                 const std::scoped_lock bridge(this->bridge_mutex_);
                 this->vulkan_.load(win_emu.ui().vulkan_get_instance_proc_addr());

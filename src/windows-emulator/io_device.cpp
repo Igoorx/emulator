@@ -2,6 +2,7 @@
 #include "io_device.hpp"
 #include "io_completion_wait.hpp"
 #include "windows_emulator.hpp"
+#include "benchmark.hpp"
 #include "devices/afd_endpoint.hpp"
 #include "devices/mount_point_manager.hpp"
 #include "devices/security_support_provider.hpp"
@@ -209,6 +210,7 @@ namespace sogen
 
     NTSTATUS io_device::execute_ioctl(windows_emulator& win_emu, const io_device_context& c)
     {
+        benchmark::scoped_timer timer{"ioctl.execute"};
         auto request = this->prepare_io_context(c);
         if (request.io_status_block)
         {

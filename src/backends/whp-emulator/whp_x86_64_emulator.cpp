@@ -1,6 +1,7 @@
 #define WHP_EMULATOR_IMPL
 #include "whp_x86_64_emulator.hpp"
 #include "guest_page_slabs.hpp"
+#include "whp_diagnostics.hpp"
 
 #include <WinHvPlatform.h>
 #include <windows.h>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <iomanip>
@@ -956,6 +958,12 @@ namespace sogen::whp
                   vp_(partition, index),
                   xsave_enabled_(xsave_enabled)
             {
+                this->diagnostics_.start([this] { (void)WHvCancelRunVirtualProcessor(this->partition_, this->vp_index_, 0); });
+            }
+
+            ~whp_vcpu() override
+            {
+                this->diagnostics_.stop();
             }
 
             size_t index() const override
@@ -968,6 +976,11 @@ namespace sogen::whp
 
             void start(size_t count) override;
             void end_own_single_step() override;
+
+            void set_long_run_sample_callback(long_run_sample_callback callback) override
+            {
+                this->diagnostics_.set_long_run_sample_callback(std::move(callback));
+            }
 
             void stop() override
             {
@@ -1368,6 +1381,7 @@ namespace sogen::whp
             std::atomic_bool pending_tlb_flush_{false};
             std::atomic<uint64_t> requested_tlb_epoch_{0};
             std::atomic<uint64_t> acked_tlb_epoch_{0};
+            whp_diagnostics diagnostics_{};
 
             // Tracks the last (page, rip) we re-mapped and retried, plus how many times in a row.
             // A backed page whose permissions allow the access can only fault spuriously (a stale
@@ -1446,6 +1460,14 @@ namespace sogen::whp
             void stop() override
             {
                 this->vcpus_[0]->stop();
+            }
+
+            void set_long_run_sample_callback(long_run_sample_callback callback) override
+            {
+                for (auto& vcpu : this->vcpus_)
+                {
+                    vcpu->set_long_run_sample_callback(callback);
+                }
             }
 
             size_t write_raw_register(const int reg, const void* value, const size_t size) override
@@ -3733,8 +3755,10 @@ namespace sogen::whp
                         continue;
                     }
 
+                    auto diagnostics_run = vcpu.diagnostics_.begin_run();
                     const auto run_hr = WHvRunVirtualProcessor(this->partition_, vcpu.vp_index_, &exit_context, sizeof(exit_context));
                     vcpu.run_active_ = false;
+                    const auto long_run_cancel = vcpu.diagnostics_.finish_run(diagnostics_run, exit_context);
                     if (FAILED(run_hr))
                     {
                         throw_hr(run_hr, "WHvRunVirtualProcessor");
@@ -3742,6 +3766,16 @@ namespace sogen::whp
                     switch (exit_context.ExitReason)
                     {
                     case WHvRunVpExitReasonCanceled: {
+                        if (long_run_cancel)
+                        {
+                            vcpu.diagnostics_.report_long_run_sample(
+                                exit_context.VpContext.Rip,
+                                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                                      diagnostics_run.start),
+                                vcpu.get_register(WHvX64RegisterRcx).Reg64, vcpu.get_register(WHvX64RegisterRsi).Reg64,
+                                vcpu.get_register(WHvX64RegisterRdi).Reg64, vcpu.get_register(WHvX64RegisterRsp).Reg64);
+                        }
+
                         if (vcpu.stop_requested_ && !this->own_step_waits(vcpu))
                         {
                             return;

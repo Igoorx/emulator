@@ -1,0 +1,1329 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sogen Benchmark Viewer</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            --bg: #101214;
+            --panel: #181c20;
+            --panel-2: #20262b;
+            --line: #323b43;
+            --text: #eef2f4;
+            --muted: #aab5bc;
+            --soft: #74828c;
+            --cyan: #51c7d9;
+            --green: #8ccf7e;
+            --gold: #e0b85d;
+            --red: #df746d;
+            --blue: #83a8ec;
+            --bar: #4ca8b8;
+            --bar-2: #6fa8e9;
+            --shadow: 0 18px 60px rgba(0, 0, 0, 0.35);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background:
+                radial-gradient(circle at 12% 0%, rgba(81, 199, 217, 0.16), transparent 32rem),
+                radial-gradient(circle at 88% 8%, rgba(224, 184, 93, 0.10), transparent 28rem),
+                linear-gradient(180deg, #111417 0%, var(--bg) 48%, #0c0e10 100%);
+            color: var(--text);
+            font-family:
+                Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        }
+
+        button,
+        input {
+            font: inherit;
+        }
+
+        .shell {
+            width: min(1440px, calc(100vw - 48px));
+            margin: 0 auto;
+            padding: 28px 0 40px;
+        }
+
+        header {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 24px;
+            align-items: end;
+            padding-bottom: 22px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: clamp(28px, 4vw, 52px);
+            line-height: 0.95;
+            letter-spacing: 0;
+        }
+
+        .subtitle {
+            margin: 12px 0 0;
+            max-width: 760px;
+            color: var(--muted);
+            font-size: 15px;
+            line-height: 1.55;
+        }
+
+        .actions {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+        }
+
+        .button {
+            display: inline-flex;
+            min-height: 40px;
+            align-items: center;
+            gap: 8px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--panel-2);
+            color: var(--text);
+            padding: 9px 13px;
+            cursor: pointer;
+            transition: border-color 140ms ease, transform 140ms ease, background 140ms ease;
+        }
+
+        .button:hover {
+            transform: translateY(-1px);
+            border-color: #53626d;
+            background: #252d33;
+        }
+
+        .button.primary {
+            border-color: rgba(81, 199, 217, 0.65);
+            background: #173139;
+        }
+
+        .icon {
+            width: 18px;
+            height: 18px;
+            flex: 0 0 auto;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            fill: none;
+        }
+
+        #fileInput {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+        }
+
+        .dropzone {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr) auto;
+            gap: 16px;
+            align-items: center;
+            min-height: 96px;
+            margin-bottom: 18px;
+            border: 1px dashed #4b5963;
+            border-radius: 8px;
+            background: rgba(24, 28, 32, 0.78);
+            box-shadow: var(--shadow);
+            padding: 20px;
+        }
+
+        .dropzone.dragging {
+            border-color: var(--cyan);
+            background: rgba(23, 49, 57, 0.82);
+        }
+
+        .drop-icon {
+            display: grid;
+            width: 54px;
+            height: 54px;
+            place-items: center;
+            border-radius: 8px;
+            background: #273138;
+            color: var(--cyan);
+        }
+
+        .drop-title {
+            margin: 0;
+            font-size: 17px;
+            font-weight: 700;
+        }
+
+        .drop-copy {
+            margin: 5px 0 0;
+            color: var(--muted);
+            font-size: 14px;
+            line-height: 1.45;
+        }
+
+        .status {
+            color: var(--soft);
+            font-size: 13px;
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        .phase-tabs {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: wrap;
+            margin-bottom: 18px;
+        }
+
+        .phase-tab {
+            min-height: 38px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: rgba(24, 28, 32, 0.88);
+            color: var(--muted);
+            padding: 8px 12px;
+            cursor: pointer;
+        }
+
+        .phase-tab:hover,
+        .phase-tab.active {
+            border-color: rgba(81, 199, 217, 0.65);
+            background: #173139;
+            color: var(--text);
+        }
+
+        .phase-tab:disabled {
+            border-color: rgba(50, 59, 67, 0.72);
+            background: rgba(24, 28, 32, 0.5);
+            color: #66717a;
+            cursor: not-allowed;
+            opacity: 0.85;
+        }
+
+        .phase-tab:disabled:hover {
+            transform: none;
+            border-color: rgba(50, 59, 67, 0.72);
+            background: rgba(24, 28, 32, 0.5);
+            color: #66717a;
+        }
+
+        .phase-note {
+            margin: -8px 0 18px;
+            border: 1px solid rgba(224, 184, 93, 0.34);
+            border-radius: 8px;
+            background: rgba(224, 184, 93, 0.08);
+            color: #dcc88f;
+            padding: 10px 12px;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+
+        .summary {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+
+        .metric {
+            min-height: 112px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: rgba(24, 28, 32, 0.88);
+            padding: 16px;
+            box-shadow: 0 12px 35px rgba(0, 0, 0, 0.18);
+        }
+
+        .metric-label {
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+
+        .metric-value {
+            margin-top: 14px;
+            font-size: clamp(22px, 3vw, 34px);
+            line-height: 1;
+            font-weight: 800;
+        }
+
+        .metric-detail {
+            margin-top: 8px;
+            color: var(--soft);
+            font-size: 12px;
+            line-height: 1.35;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 360px;
+            gap: 18px;
+            align-items: start;
+        }
+
+        .panel {
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: rgba(24, 28, 32, 0.92);
+            box-shadow: var(--shadow);
+            overflow: hidden;
+        }
+
+        .panel + .panel {
+            margin-top: 18px;
+        }
+
+        .panel-header {
+            display: flex;
+            min-height: 58px;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            border-bottom: 1px solid var(--line);
+            padding: 14px 16px;
+        }
+
+        .panel-title {
+            margin: 0;
+            font-size: 15px;
+            font-weight: 800;
+        }
+
+        .panel-kicker {
+            color: var(--muted);
+            font-size: 12px;
+            white-space: nowrap;
+        }
+
+        .panel-tools {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .table-filter {
+            width: 132px;
+            min-height: 34px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: #11171b;
+            color: var(--text);
+            padding: 7px 10px;
+            font-size: 12px;
+            outline: none;
+        }
+
+        .table-filter:focus {
+            border-color: rgba(81, 199, 217, 0.72);
+        }
+
+        .chart {
+            display: grid;
+            gap: 10px;
+            padding: 16px;
+        }
+
+        .bar-row {
+            display: grid;
+            grid-template-columns: 220px minmax(0, 1fr) 86px;
+            gap: 12px;
+            align-items: center;
+            min-height: 34px;
+        }
+
+        .bar-name {
+            min-width: 0;
+            overflow: hidden;
+            color: var(--text);
+            font-size: 13px;
+            font-weight: 650;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .bar-track {
+            position: relative;
+            height: 12px;
+            overflow: hidden;
+            border-radius: 8px;
+            background: #293138;
+        }
+
+        .bar-fill {
+            position: absolute;
+            inset: 0 auto 0 0;
+            min-width: 2px;
+            border-radius: inherit;
+            background: linear-gradient(90deg, var(--bar), var(--bar-2));
+        }
+
+        .bar-value {
+            color: var(--muted);
+            font-variant-numeric: tabular-nums;
+            font-size: 12px;
+            text-align: right;
+        }
+
+        .table-wrap {
+            overflow: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 760px;
+        }
+
+        th,
+        td {
+            border-bottom: 1px solid rgba(50, 59, 67, 0.72);
+            padding: 10px 12px;
+            font-size: 12px;
+            line-height: 1.35;
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            background: #1f252a;
+            color: var(--muted);
+            font-size: 11px;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+        }
+
+        .sort-button {
+            display: inline-flex;
+            width: 100%;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 7px;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            padding: 0;
+            cursor: pointer;
+            font: inherit;
+            letter-spacing: inherit;
+            text-align: inherit;
+            text-transform: inherit;
+        }
+
+        th.numeric .sort-button {
+            justify-content: flex-end;
+        }
+
+        .sort-button:hover,
+        .sort-button.active {
+            color: var(--text);
+        }
+
+        .sort-indicator {
+            display: inline-grid;
+            width: 14px;
+            height: 14px;
+            place-items: center;
+            color: var(--cyan);
+            font-size: 11px;
+            line-height: 1;
+        }
+
+        tbody tr:hover {
+            background: rgba(81, 199, 217, 0.06);
+        }
+
+        td.numeric,
+        th.numeric {
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .name-cell {
+            max-width: 430px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .sidebar {
+            position: sticky;
+            top: 16px;
+        }
+
+        .insight-list {
+            display: grid;
+            gap: 10px;
+            padding: 16px;
+        }
+
+        .insight {
+            border: 1px solid rgba(50, 59, 67, 0.85);
+            border-radius: 8px;
+            background: #1d2328;
+            padding: 12px;
+        }
+
+        .insight strong {
+            display: block;
+            margin-bottom: 5px;
+            color: var(--text);
+            font-size: 13px;
+        }
+
+        .insight span {
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.45;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            border-radius: 999px;
+            background: rgba(81, 199, 217, 0.12);
+            color: #9fe6ef;
+            padding: 4px 8px;
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+        }
+
+        .empty {
+            padding: 44px 20px;
+            color: var(--muted);
+            text-align: center;
+        }
+
+        @media (max-width: 1120px) {
+            .summary {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+
+            .layout {
+                grid-template-columns: 1fr;
+            }
+
+            .sidebar {
+                position: static;
+            }
+        }
+
+        @media (max-width: 760px) {
+            .shell {
+                width: min(100vw - 24px, 1440px);
+                padding-top: 18px;
+            }
+
+            header,
+            .dropzone {
+                grid-template-columns: 1fr;
+            }
+
+            .actions,
+            .status {
+                justify-content: flex-start;
+                text-align: left;
+            }
+
+            .summary {
+                grid-template-columns: 1fr;
+            }
+
+            .bar-row {
+                grid-template-columns: minmax(0, 1fr) 74px;
+            }
+
+            .bar-track {
+                grid-column: 1 / -1;
+                grid-row: 2;
+            }
+        }
+    </style>
+</head>
+<body>
+    <main class="shell">
+        <header>
+            <div>
+                <h1>Sogen Benchmark Viewer</h1>
+                <p class="subtitle">Load a `sogen-benchmark.log` file and inspect where the emulator spent wall time: backend execution, syscalls, GPU bridge work, UI presentation, scheduling, and counters.</p>
+            </div>
+            <div class="actions">
+                <label class="button primary" for="fileInput" title="Open a benchmark log from disk">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
+                    Open log
+                </label>
+                <button class="button" id="loadExample" type="button" title="Load the baked-in example format">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"></path><path d="M8 9h8"></path><path d="M8 13h5"></path><path d="M8 17h7"></path></svg>
+                    Example
+                </button>
+                <input id="fileInput" type="file" accept=".log,.txt,.csv,text/plain">
+            </div>
+        </header>
+
+        <section class="dropzone" id="dropzone">
+            <div class="drop-icon">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m17 8-5-5-5 5"></path><path d="M12 3v12"></path></svg>
+            </div>
+            <div>
+                <p class="drop-title">Drop `sogen-benchmark.log` here</p>
+                <p class="drop-copy">The page parses the file in your browser. No upload, no server, no dependencies.</p>
+            </div>
+            <div class="status" id="status">Waiting for a log</div>
+        </section>
+
+        <section class="summary hidden" id="summary"></section>
+
+        <section class="phase-tabs hidden" id="phaseTabs" aria-label="Benchmark phase">
+            <button class="phase-tab active" type="button" data-phase="total">Total</button>
+            <button class="phase-tab" type="button" data-phase="startup">Startup / first frame</button>
+            <button class="phase-tab" type="button" data-phase="after_first_frame">After first frame</button>
+        </section>
+        <p class="phase-note hidden" id="phaseNote"></p>
+
+        <section class="layout hidden" id="dashboard">
+            <div>
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Time By Bucket</h2>
+                        <span class="panel-kicker" id="timerCount"></span>
+                    </div>
+                    <div class="chart" id="timerChart"></div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Top Syscalls</h2>
+                        <span class="panel-kicker" id="syscallCount"></span>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th><button class="sort-button" type="button" data-sort-table="syscalls" data-sort-key="name">Name<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="syscalls" data-sort-key="totalMs">Total ms<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="syscalls" data-sort-key="count">Count<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="syscalls" data-sort-key="avgUs">Avg us<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="syscalls" data-sort-key="maxMs">Max ms<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="syscalls" data-sort-key="wallPercent">% Wall<span class="sort-indicator"></span></button></th>
+                                </tr>
+                            </thead>
+                            <tbody id="syscallTable"></tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">All Timers</h2>
+                        <span class="panel-kicker">Sorted by total time</span>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th><button class="sort-button" type="button" data-sort-table="timers" data-sort-key="name">Name<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="timers" data-sort-key="totalMs">Total ms<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="timers" data-sort-key="count">Count<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="timers" data-sort-key="avgUs">Avg us<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="timers" data-sort-key="maxMs">Max ms<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="timers" data-sort-key="wallPercent">% Wall<span class="sort-indicator"></span></button></th>
+                                </tr>
+                            </thead>
+                            <tbody id="timerTable"></tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Scheduler Idle Wait Reasons</h2>
+                        <span class="panel-kicker" id="schedulerWaitCount"></span>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th><button class="sort-button" type="button" data-sort-table="schedulerWaits" data-sort-key="name">Name<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="schedulerWaits" data-sort-key="totalMs">Total ms<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="schedulerWaits" data-sort-key="count">Samples<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="schedulerWaits" data-sort-key="avgUs">Avg us<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="schedulerWaits" data-sort-key="maxMs">Max ms<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="schedulerWaits" data-sort-key="wallPercent">% Wall<span class="sort-indicator"></span></button></th>
+                                </tr>
+                            </thead>
+                            <tbody id="schedulerWaitTable"></tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Thread Waits</h2>
+                        <div class="panel-tools">
+                            <input class="table-filter" id="threadFilter" type="search" inputmode="numeric" placeholder="Thread ID" title="Filter thread waits by one or more thread IDs">
+                            <span class="panel-kicker" id="threadWaitCount"></span>
+                        </div>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="threadWaits" data-sort-key="count">Samples<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="threadWaits" data-sort-key="threadId">Thread<span class="sort-indicator"></span></button></th>
+                                    <th><button class="sort-button" type="button" data-sort-table="threadWaits" data-sort-key="reason">Reason<span class="sort-indicator"></span></button></th>
+                                </tr>
+                            </thead>
+                            <tbody id="threadWaitTable"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+
+            <aside class="sidebar">
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Read</h2>
+                        <span class="badge" id="fileBadge">Log</span>
+                    </div>
+                    <div class="insight-list" id="insights"></div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-header">
+                        <h2 class="panel-title">Counters</h2>
+                        <span class="panel-kicker" id="counterCount"></span>
+                    </div>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th><button class="sort-button" type="button" data-sort-table="counters" data-sort-key="name">Name<span class="sort-indicator"></span></button></th>
+                                    <th class="numeric"><button class="sort-button" type="button" data-sort-table="counters" data-sort-key="count">Count<span class="sort-indicator"></span></button></th>
+                                </tr>
+                            </thead>
+                            <tbody id="counterTable"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </aside>
+        </section>
+    </main>
+
+    <script>
+        const $ = (id) => document.getElementById(id);
+        const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
+        const integerFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+        let currentData = null;
+        let activePhase = "total";
+        let threadFilter = "";
+        const sortState = {
+            timers: { key: "totalMs", direction: "desc" },
+            syscalls: { key: "totalMs", direction: "desc" },
+            counters: { key: "count", direction: "desc" },
+            schedulerWaits: { key: "totalMs", direction: "desc" },
+            threadWaits: { key: "count", direction: "desc" },
+        };
+
+        const exampleLog = `Sogen benchmark summary
+wall_ms,9538.756
+first_frame_ms,1438.000
+phase_boundary,first_successful_present_surface
+note,timer buckets may overlap when a broad path contains a narrower path
+
+[timers]
+total_ms,count,avg_us,max_ms,name
+8664.007,1,8664007.000,8664.007,emulator.start.total
+8561.007,3282,2608.473,123.628,backend.emu.start
+1790.554,11996,149.263,66.148,syscall.dispatch.total
+73.696,11891,6.198,53.455,ui.pump_events
+28.317,3271,8.657,9.732,scheduler.thread_switch
+1.548,8,193.500,1.269,callback.completion
+1.013,30,33.767,0.394,ioctl.execute
+0.141,10,14.100,0.116,memory_violation.total
+
+[counters]
+count,name
+33685331,instructions.executed
+11891,ui.pump_events.calls
+3282,backend.emu.start.calls
+54,instruction.rdtscp.calls
+30,ioctl.execute.calls
+8,callback.dispatch.calls
+
+[top_syscalls]
+total_ms,count,avg_us,max_ms,name
+933.392,53,17611.170,65.099,NtMapViewOfSection
+243.684,356,684.506,9.771,NtProtectVirtualMemory
+88.904,77,1154.597,4.972,NtAllocateVirtualMemory
+78.693,143,550.301,10.976,NtOpenKeyEx
+51.418,13,3955.231,6.640,NtCreateThreadEx
+
+[scheduler_wait_reasons]
+total_ms,count,avg_us,max_ms,name
+9.600,160,60.000,0.520,wait_all_objects
+3.200,80,40.000,0.190,io_completion_multiple
+1.400,24,58.333,0.110,message_mask
+
+[thread_waits]
+count,thread_id,reason
+160,10,wait_all_objects
+160,12,wait_all_objects
+80,2,io_completion_multiple
+24,1,message_mask
+
+[timers_startup]
+total_ms,count,avg_us,max_ms,name
+1215.000,1,1215000.000,1215.000,emulator.start.total
+982.000,390,2517.949,84.000,backend.emu.start
+640.000,900,711.111,42.000,syscall.dispatch.total
+64.000,260,246.154,18.000,ui.pump_events
+
+[counters_startup]
+count,name
+260,ui.pump_events.calls
+390,backend.emu.start.calls
+900,syscall.dispatch.calls
+
+[top_syscalls_startup]
+total_ms,count,avg_us,max_ms,name
+310.000,18,17222.222,42.000,NtMapViewOfSection
+120.000,50,2400.000,8.000,NtAllocateVirtualMemory
+88.000,80,1100.000,7.000,NtOpenKeyEx
+
+[scheduler_wait_reasons_startup]
+total_ms,count,avg_us,max_ms,name
+1.250,30,41.667,0.180,wait_all_objects
+
+[thread_waits_startup]
+count,thread_id,reason
+30,10,wait_all_objects
+30,12,wait_all_objects
+
+[timers_after_first_frame]
+total_ms,count,avg_us,max_ms,name
+7449.007,2892,2575.728,123.628,backend.emu.start
+1150.554,11096,103.690,66.148,syscall.dispatch.total
+61.696,11631,5.304,53.455,ui.pump_events
+1.013,30,33.767,0.394,ioctl.execute
+
+[counters_after_first_frame]
+count,name
+33685331,instructions.executed
+11631,ui.pump_events.calls
+2892,backend.emu.start.calls
+30,ioctl.execute.calls
+
+[top_syscalls_after_first_frame]
+total_ms,count,avg_us,max_ms,name
+623.392,35,17811.200,65.099,NtMapViewOfSection
+243.684,356,684.506,9.771,NtProtectVirtualMemory
+78.693,143,550.301,10.976,NtOpenKeyEx
+
+[scheduler_wait_reasons_after_first_frame]
+total_ms,count,avg_us,max_ms,name
+8.350,130,64.231,0.520,wait_all_objects
+3.200,80,40.000,0.190,io_completion_multiple
+1.400,24,58.333,0.110,message_mask
+
+[thread_waits_after_first_frame]
+count,thread_id,reason
+130,10,wait_all_objects
+130,12,wait_all_objects
+80,2,io_completion_multiple
+24,1,message_mask`;
+
+        function parseCsvLine(line) {
+            const values = [];
+            let current = "";
+            let quoted = false;
+            for (let i = 0; i < line.length; i += 1) {
+                const char = line[i];
+                if (char === '"') {
+                    quoted = !quoted;
+                } else if (char === "," && !quoted) {
+                    values.push(current);
+                    current = "";
+                } else {
+                    current += char;
+                }
+            }
+            values.push(current);
+            return values.map((value) => value.trim());
+        }
+
+        function parseLog(text) {
+            const result = {
+                wallMs: 0,
+                firstFrameMs: null,
+                phaseBoundary: "",
+                note: "",
+                timers: [],
+                counters: [],
+                syscalls: [],
+                schedulerWaits: [],
+                threadWaits: [],
+                phases: {
+                    total: { timers: [], counters: [], syscalls: [], schedulerWaits: [], threadWaits: [] },
+                    startup: { timers: [], counters: [], syscalls: [], schedulerWaits: [], threadWaits: [] },
+                    after_first_frame: { timers: [], counters: [], syscalls: [], schedulerWaits: [], threadWaits: [] },
+                },
+            };
+
+            let section = "meta";
+            let headers = [];
+            const rows = text.replace(/\r/g, "").split("\n");
+
+            for (const rawLine of rows) {
+                const line = rawLine.trim();
+                if (!line) continue;
+                if (line.startsWith("[") && line.endsWith("]")) {
+                    section = line.slice(1, -1);
+                    headers = [];
+                    continue;
+                }
+
+                if (section === "meta") {
+                    const [key, ...rest] = parseCsvLine(line);
+                    const value = rest.join(",");
+                    if (key === "wall_ms") result.wallMs = Number(value) || 0;
+                    if (key === "first_frame_ms") result.firstFrameMs = Number(value) || null;
+                    if (key === "phase_boundary") result.phaseBoundary = value;
+                    if (key === "note") result.note = value;
+                    continue;
+                }
+
+                if (headers.length === 0) {
+                    headers = parseCsvLine(line);
+                    continue;
+                }
+
+                const values = parseCsvLine(line);
+                const row = Object.fromEntries(headers.map((header, index) => [header, values[index] ?? ""]));
+                const timerPhase = { timers: "total", timers_startup: "startup", timers_after_first_frame: "after_first_frame" }[section];
+                const syscallPhase = { top_syscalls: "total", top_syscalls_startup: "startup", top_syscalls_after_first_frame: "after_first_frame" }[section];
+                const schedulerWaitPhase = { scheduler_wait_reasons: "total", scheduler_wait_reasons_startup: "startup", scheduler_wait_reasons_after_first_frame: "after_first_frame" }[section];
+                const counterPhase = { counters: "total", counters_startup: "startup", counters_after_first_frame: "after_first_frame" }[section];
+                const threadWaitPhase = { thread_waits: "total", thread_waits_startup: "startup", thread_waits_after_first_frame: "after_first_frame" }[section];
+
+                if (timerPhase || syscallPhase || schedulerWaitPhase) {
+                    const entry = {
+                        name: row.name || "",
+                        totalMs: Number(row.total_ms) || 0,
+                        count: Number(row.count) || 0,
+                        avgUs: Number(row.avg_us) || 0,
+                        maxMs: Number(row.max_ms) || 0,
+                    };
+                    if (entry.name) {
+                        const phase = timerPhase || syscallPhase || schedulerWaitPhase;
+                        const target = timerPhase
+                            ? result.phases[phase].timers
+                            : syscallPhase
+                                ? result.phases[phase].syscalls
+                                : result.phases[phase].schedulerWaits;
+                        target.push(entry);
+                    }
+                } else if (counterPhase) {
+                    const entry = {
+                        name: row.name || "",
+                        count: Number(row.count) || 0,
+                    };
+                    if (entry.name) result.phases[counterPhase].counters.push(entry);
+                } else if (threadWaitPhase) {
+                    const entry = {
+                        threadId: Number(row.thread_id) || 0,
+                        reason: row.reason || "",
+                        name: `T${row.thread_id || "?"} ${row.reason || ""}`,
+                        totalMs: Number(row.total_ms) || 0,
+                        count: Number(row.count) || 0,
+                        avgUs: Number(row.avg_us) || 0,
+                        maxMs: Number(row.max_ms) || 0,
+                    };
+                    if (entry.reason) result.phases[threadWaitPhase].threadWaits.push(entry);
+                }
+            }
+
+            result.timers = result.phases.total.timers;
+            result.syscalls = result.phases.total.syscalls;
+            result.counters = result.phases.total.counters;
+            result.schedulerWaits = result.phases.total.schedulerWaits;
+            result.threadWaits = result.phases.total.threadWaits;
+            for (const phase of Object.values(result.phases)) {
+                phase.timers.sort((a, b) => b.totalMs - a.totalMs);
+                phase.syscalls.sort((a, b) => b.totalMs - a.totalMs);
+                phase.counters.sort((a, b) => b.count - a.count);
+                phase.schedulerWaits.sort((a, b) => b.totalMs - a.totalMs);
+                phase.threadWaits.sort((a, b) => b.count - a.count);
+            }
+            return result;
+        }
+
+        function formatMs(value) {
+            return `${numberFormat.format(value)} ms`;
+        }
+
+        function percent(value, wallMs) {
+            if (!wallMs) return "0%";
+            return `${numberFormat.format((value / wallMs) * 100)}%`;
+        }
+
+        function setStatus(message) {
+            $("status").textContent = message;
+        }
+
+        function metric(label, value, detail) {
+            return `<article class="metric"><div class="metric-label">${label}</div><div class="metric-value">${value}</div><div class="metric-detail">${detail}</div></article>`;
+        }
+
+        function phaseWallMs(data, phase) {
+            if (phase === "total") return data.wallMs;
+            if (phase === "startup") return data.firstFrameMs || data.wallMs;
+            if (!data.firstFrameMs) return 0;
+            return Math.max(0, data.wallMs - data.firstFrameMs);
+        }
+
+        function phaseLabel(phase) {
+            if (phase === "startup") return "Startup / first frame";
+            if (phase === "after_first_frame") return "After first frame";
+            return "Total";
+        }
+
+        function phaseDataAvailable(data, phase) {
+            return Boolean(phase === "total" || data.phases[phase]?.timers.length || data.phases[phase]?.syscalls.length || data.phases[phase]?.counters.length || data.phases[phase]?.schedulerWaits.length || data.phases[phase]?.threadWaits.length);
+        }
+
+        function phaseView(data) {
+            const phase = data.phases[activePhase] || data.phases.total;
+            const phaseName = activePhase === "startup" && !data.firstFrameMs ? "Startup / full run" : phaseLabel(activePhase);
+            return {
+                ...data,
+                ...phase,
+                wallMs: phaseWallMs(data, activePhase),
+                phaseName,
+            };
+        }
+
+        function renderSummary(data) {
+            const backend = data.timers.find((item) => item.name === "backend.emu.start");
+            const syscall = data.timers.find((item) => item.name === "syscall.dispatch.total");
+            const gpu = data.timers.find((item) => item.name === "gpu.ioctl.total");
+            const ui = data.timers.find((item) => item.name === "ui.present_surface") || data.timers.find((item) => item.name === "ui.pump_events");
+            const instructions = data.counters.find((item) => item.name === "instructions.executed");
+
+            $("summary").innerHTML = [
+                metric(data.phaseName || "Wall Time", formatMs(data.wallMs), data.note || "Timer buckets can overlap."),
+                metric("Backend", backend ? formatMs(backend.totalMs) : "0 ms", backend ? `${percent(backend.totalMs, data.wallMs)} of wall` : "No backend timer found"),
+                metric("Syscalls", syscall ? formatMs(syscall.totalMs) : "0 ms", syscall ? `${integerFormat.format(syscall.count)} calls` : "No syscall timer found"),
+                metric("GPU", gpu ? formatMs(gpu.totalMs) : "0 ms", gpu ? `${percent(gpu.totalMs, data.wallMs)} of wall` : "No GPU bridge calls"),
+                metric("Instructions", instructions ? integerFormat.format(instructions.count) : "0", ui ? `UI reference: ${formatMs(ui.totalMs)}` : "No instruction counter found"),
+            ].join("");
+        }
+
+        function renderChart(data) {
+            const timers = data.timers.filter((item) => item.totalMs > 0).slice(0, 14);
+            const max = timers[0]?.totalMs || 1;
+            $("timerChart").innerHTML = timers.length
+                ? timers.map((item) => {
+                    const width = Math.max(1, (item.totalMs / max) * 100);
+                    return `<div class="bar-row" title="${item.name}">
+                        <div class="bar-name">${item.name}</div>
+                        <div class="bar-track"><div class="bar-fill" style="width:${width}%"></div></div>
+                        <div class="bar-value">${formatMs(item.totalMs)}</div>
+                    </div>`;
+                }).join("")
+                : `<div class="empty">No timers found.</div>`;
+            $("timerCount").textContent = `${integerFormat.format(data.timers.length)} timers`;
+        }
+
+        function renderTimerRows(target, rows, wallMs) {
+            $(target).innerHTML = rows.length
+                ? rows.map((item) => `<tr>
+                    <td class="name-cell" title="${item.name}">${item.name}</td>
+                    <td class="numeric">${numberFormat.format(item.totalMs)}</td>
+                    <td class="numeric">${integerFormat.format(item.count)}</td>
+                    <td class="numeric">${numberFormat.format(item.avgUs)}</td>
+                    <td class="numeric">${numberFormat.format(item.maxMs)}</td>
+                    <td class="numeric">${percent(item.totalMs, wallMs)}</td>
+                </tr>`).join("")
+                : `<tr><td colspan="6" class="empty">No rows found.</td></tr>`;
+        }
+
+        function renderCounters(rows) {
+            $("counterTable").innerHTML = rows.length
+                ? rows.map((item) => `<tr>
+                    <td class="name-cell" title="${item.name}">${item.name}</td>
+                    <td class="numeric">${integerFormat.format(item.count)}</td>
+                </tr>`).join("")
+                : `<tr><td colspan="2" class="empty">No counters found.</td></tr>`;
+        }
+
+        function renderThreadWaits(rows) {
+            $("threadWaitTable").innerHTML = rows.length
+                ? rows.map((item) => `<tr>
+                    <td class="numeric">${integerFormat.format(item.count)}</td>
+                    <td class="numeric">${integerFormat.format(item.threadId)}</td>
+                    <td class="name-cell" title="${item.reason}">${item.reason}</td>
+                </tr>`).join("")
+                : `<tr><td colspan="3" class="empty">No thread wait samples found.</td></tr>`;
+        }
+
+        function filterThreadWaitRows(rows) {
+            const value = threadFilter.trim();
+            if (!value) return rows;
+
+            const ids = new Set(value.split(/[,\s]+/).map((item) => Number(item)).filter((item) => Number.isInteger(item)));
+            if (!ids.size) return [];
+            return rows.filter((item) => ids.has(item.threadId));
+        }
+
+        function sortValue(item, key, wallMs) {
+            if (key === "name") return item.name.toLocaleLowerCase();
+            if (key === "reason") return item.reason.toLocaleLowerCase();
+            if (key === "wallPercent") return wallMs ? item.totalMs / wallMs : 0;
+            return item[key] ?? 0;
+        }
+
+        function sortedRows(rows, tableName, wallMs) {
+            const { key, direction } = sortState[tableName];
+            const multiplier = direction === "asc" ? 1 : -1;
+            return [...rows].sort((a, b) => {
+                const left = sortValue(a, key, wallMs);
+                const right = sortValue(b, key, wallMs);
+                let result = 0;
+                if (typeof left === "string" || typeof right === "string") {
+                    result = String(left).localeCompare(String(right));
+                } else {
+                    result = left === right ? 0 : left > right ? 1 : -1;
+                }
+                if (result === 0 && key !== "name") {
+                    result = a.name.localeCompare(b.name);
+                }
+                return result * multiplier;
+            });
+        }
+
+        function updateSortIndicators() {
+            document.querySelectorAll(".sort-button").forEach((button) => {
+                const table = button.dataset.sortTable;
+                const key = button.dataset.sortKey;
+                const active = sortState[table]?.key === key;
+                const indicator = button.querySelector(".sort-indicator");
+                button.classList.toggle("active", active);
+                button.setAttribute("aria-sort", active ? (sortState[table].direction === "asc" ? "ascending" : "descending") : "none");
+                if (indicator) {
+                    indicator.textContent = active ? (sortState[table].direction === "asc" ? "▲" : "▼") : "";
+                }
+            });
+        }
+
+        function renderTables(data) {
+            const filteredThreadWaits = filterThreadWaitRows(data.threadWaits);
+            renderTimerRows("timerTable", sortedRows(data.timers, "timers", data.wallMs), data.wallMs);
+            renderTimerRows("syscallTable", sortedRows(data.syscalls, "syscalls", data.wallMs), data.wallMs);
+            renderTimerRows("schedulerWaitTable", sortedRows(data.schedulerWaits, "schedulerWaits", data.wallMs), data.wallMs);
+            renderCounters(sortedRows(data.counters, "counters", data.wallMs));
+            renderThreadWaits(sortedRows(filteredThreadWaits, "threadWaits", data.wallMs));
+            $("counterCount").textContent = `${integerFormat.format(data.counters.length)} counters`;
+            $("syscallCount").textContent = `${integerFormat.format(data.syscalls.length)} syscalls`;
+            $("schedulerWaitCount").textContent = `${integerFormat.format(data.schedulerWaits.length)} wait reasons`;
+            $("threadWaitCount").textContent = threadFilter.trim()
+                ? `${integerFormat.format(filteredThreadWaits.length)} of ${integerFormat.format(data.threadWaits.length)} wait reasons`
+                : `${integerFormat.format(data.threadWaits.length)} wait reasons`;
+            updateSortIndicators();
+        }
+
+        function updatePhaseTabs(data) {
+            document.querySelectorAll(".phase-tab").forEach((button) => {
+                const phase = button.dataset.phase;
+                const hasPhaseData = phaseDataAvailable(data, phase);
+                button.classList.toggle("active", activePhase === phase);
+                button.disabled = !hasPhaseData;
+                if (phase === "startup") button.textContent = data.firstFrameMs ? "Startup / first frame" : "Startup / full run";
+                if (phase === "after_first_frame") button.textContent = data.firstFrameMs ? "After first frame" : "After first frame (none)";
+
+                if (hasPhaseData) {
+                    button.title = "";
+                } else if (phase === "after_first_frame" && !data.firstFrameMs) {
+                    button.title = "No first frame was captured in this log";
+                } else {
+                    button.title = "This log does not contain this phase";
+                }
+            });
+        }
+
+        function renderPhaseNote(data) {
+            const note = $("phaseNote");
+            if (!data.firstFrameMs) {
+                note.textContent = "No first frame marker was captured in this log. The Startup view represents the full run, and After first frame is disabled until the emulator presents a surface at least once.";
+                note.classList.remove("hidden");
+                return;
+            }
+
+            note.textContent = `First frame marker: ${formatMs(data.firstFrameMs)} (${data.phaseBoundary || "phase boundary"}).`;
+            note.classList.remove("hidden");
+        }
+
+        function timerByPrefix(data, prefix) {
+            return data.timers.filter((item) => item.name.startsWith(prefix)).reduce((sum, item) => sum + item.totalMs, 0);
+        }
+
+        function renderInsights(data) {
+            const backend = data.timers.find((item) => item.name === "backend.emu.start");
+            const syscall = data.timers.find((item) => item.name === "syscall.dispatch.total");
+            const gpu = data.timers.find((item) => item.name === "gpu.ioctl.total");
+            const present = data.timers.find((item) => item.name === "ui.present_surface");
+            const scheduler = timerByPrefix(data, "scheduler.");
+            const topSyscall = data.syscalls[0];
+            const topSchedulerWait = data.schedulerWaits[0];
+            const topThreadWait = data.threadWaits[0];
+
+            const insights = [];
+            if (backend) {
+                insights.push(["Backend pressure", `${formatMs(backend.totalMs)} in emu().start across ${integerFormat.format(backend.count)} runs.`]);
+            }
+            if (syscall) {
+                insights.push(["Syscall pressure", `${formatMs(syscall.totalMs)} total; ${topSyscall ? topSyscall.name + " leads at " + formatMs(topSyscall.totalMs) + "." : "no top syscall rows found."}`]);
+            }
+            if (gpu) {
+                insights.push(["GPU bridge", `${formatMs(gpu.totalMs)} in GPU IOCTL handling. Check submit, present, wait, and memory-transfer buckets.`]);
+            } else {
+                insights.push(["GPU bridge", "No GPU bridge timer appeared in this run. The game may not have touched SogenGpu, or the sample did not exercise it."]);
+            }
+            if (present) {
+                insights.push(["Presentation", `${formatMs(present.totalMs)} spent presenting surfaces to the UI backend.`]);
+            }
+            if (scheduler) {
+                insights.push(["Scheduler", `${formatMs(scheduler)} across scheduler timers. Large values can mean waits, idle spins, or thread switching overhead.`]);
+            }
+            if (topSchedulerWait) {
+                insights.push(["Wait reason", `${formatMs(topSchedulerWait.totalMs)} of weighted idle time is attributed to ${topSchedulerWait.name}.`]);
+            }
+            if (topThreadWait) {
+                insights.push(["Thread wait", `Thread ${topThreadWait.threadId} most often appeared blocked on ${topThreadWait.reason} (${integerFormat.format(topThreadWait.count)} samples).`]);
+            }
+
+            $("insights").innerHTML = insights.map(([title, copy]) => `<div class="insight"><strong>${title}</strong><span>${copy}</span></div>`).join("");
+        }
+
+        function render(data, sourceName) {
+            currentData = data;
+            const view = phaseView(data);
+            $("summary").classList.remove("hidden");
+            $("phaseTabs").classList.remove("hidden");
+            $("dashboard").classList.remove("hidden");
+            $("fileBadge").textContent = sourceName || "Log";
+            updatePhaseTabs(data);
+            renderPhaseNote(data);
+            renderSummary(view);
+            renderChart(view);
+            renderTables(view);
+            renderInsights(view);
+        }
+
+        function loadText(text, sourceName) {
+            try {
+                const data = parseLog(text);
+                if (!data.timers.length && !data.syscalls.length && !data.counters.length) {
+                    throw new Error("No benchmark sections found.");
+                }
+                activePhase = "total";
+                threadFilter = "";
+                $("threadFilter").value = "";
+                render(data, sourceName);
+                setStatus(`Loaded ${sourceName}`);
+            } catch (error) {
+                setStatus(`Could not parse log: ${error.message}`);
+            }
+        }
+
+        $("fileInput").addEventListener("change", async (event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            loadText(await file.text(), file.name);
+        });
+
+        $("loadExample").addEventListener("click", () => {
+            loadText(exampleLog, "Example");
+        });
+
+        document.addEventListener("click", (event) => {
+            const button = event.target.closest(".sort-button");
+            if (!button || !currentData) return;
+
+            const table = button.dataset.sortTable;
+            const key = button.dataset.sortKey;
+            if (!sortState[table] || !key) return;
+
+            if (sortState[table].key === key) {
+                sortState[table].direction = sortState[table].direction === "asc" ? "desc" : "asc";
+            } else {
+                sortState[table].key = key;
+                sortState[table].direction = key === "name" ? "asc" : "desc";
+            }
+
+            renderTables(phaseView(currentData));
+        });
+
+        $("threadFilter").addEventListener("input", (event) => {
+            threadFilter = event.target.value;
+            if (currentData) renderTables(phaseView(currentData));
+        });
+
+        document.addEventListener("click", (event) => {
+            const button = event.target.closest(".phase-tab");
+            if (!button || !currentData || button.disabled) return;
+            activePhase = button.dataset.phase || "total";
+            render(currentData, $("fileBadge").textContent);
+        });
+
+        const dropzone = $("dropzone");
+        for (const eventName of ["dragenter", "dragover"]) {
+            dropzone.addEventListener(eventName, (event) => {
+                event.preventDefault();
+                dropzone.classList.add("dragging");
+            });
+        }
+        for (const eventName of ["dragleave", "drop"]) {
+            dropzone.addEventListener(eventName, (event) => {
+                event.preventDefault();
+                dropzone.classList.remove("dragging");
+            });
+        }
+        dropzone.addEventListener("drop", async (event) => {
+            const file = event.dataTransfer?.files?.[0];
+            if (!file) return;
+            loadText(await file.text(), file.name);
+        });
+
+        async function tryLoadSiblingLog() {
+            try {
+                const response = await fetch("sogen-benchmark.log", { cache: "no-store" });
+                if (!response.ok) return;
+                loadText(await response.text(), "sogen-benchmark.log");
+            } catch {
+                setStatus("Waiting for a log");
+            }
+        }
+
+        tryLoadSiblingLog();
+    </script>
+</body>
+</html>
