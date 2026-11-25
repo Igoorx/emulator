@@ -26,7 +26,7 @@ namespace sogen
 
     constexpr auto MAX_INSTRUCTIONS_PER_TIME_SLICE = 0x20000;
     constexpr auto MAX_BASIC_BLOCKS_PER_TIME_SLICE = 0x8000;
-    constexpr auto WHP_HOST_PREEMPTION_INTERVAL = 1ms;
+    constexpr auto WHP_HOST_PREEMPTION_INTERVAL = 20ms;
 
     namespace
     {
@@ -1251,7 +1251,10 @@ namespace sogen
                 benchmark::scoped_timer backend_timer{"backend.emu.start"};
                 vcpu.cpu.start();
             }
-            lock.lock();
+            {
+                benchmark::guest_thread_identity_scope guest_thread{guest_thread_id};
+                lock.lock();
+            }
 
             if (!vcpu.switch_thread && !vcpu.cpu.has_violation())
             {
@@ -2210,7 +2213,10 @@ namespace sogen
                 benchmark::scoped_timer backend_timer{"backend.emu.start"};
                 vcpu.cpu.start(count);
             }
-            lock.lock();
+            {
+                benchmark::guest_thread_identity_scope guest_thread{guest_thread_id};
+                lock.lock();
+            }
 
             if (!vcpu.switch_thread && !vcpu.cpu.has_violation())
             {

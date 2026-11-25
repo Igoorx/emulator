@@ -49,6 +49,9 @@ namespace sogen::benchmark
     void guest_thread_became_ready(uint64_t thread_id);
     void guest_thread_became_unready(uint64_t thread_id);
     std::optional<uint64_t> current_guest_thread_id();
+    void guest_thread_kernel_lock_wait_started(uint64_t thread_id, clock::time_point start);
+    void guest_thread_kernel_lock_wait_completed(uint64_t thread_id, clock::time_point end);
+    void kernel_lock_hold_recorded(std::optional<uint64_t> guest_thread_id, clock::time_point start, clock::time_point end);
     void waitable_object_created(waitable_object_id object, waitable_signal_mode mode, uint64_t initial_signal_count = 0);
     void waitable_object_signaled(waitable_object_id object, std::optional<uint64_t> thread_id, bool was_signaled = false,
                                   uint64_t signal_count = 1, clock::time_point signaled_at = clock::now());
@@ -73,6 +76,21 @@ namespace sogen::benchmark
       private:
         std::optional<uint64_t> previous_thread_id_{};
         uint64_t thread_id_{};
+    };
+
+    class guest_thread_identity_scope
+    {
+      public:
+        explicit guest_thread_identity_scope(uint64_t thread_id);
+        ~guest_thread_identity_scope();
+
+        guest_thread_identity_scope(guest_thread_identity_scope&&) = delete;
+        guest_thread_identity_scope(const guest_thread_identity_scope&) = delete;
+        guest_thread_identity_scope& operator=(guest_thread_identity_scope&&) = delete;
+        guest_thread_identity_scope& operator=(const guest_thread_identity_scope&) = delete;
+
+      private:
+        std::optional<uint64_t> previous_thread_id_{};
     };
 
     class scoped_timer

@@ -60,6 +60,8 @@ namespace sogen::benchmark
             output,
             ready_wait,
             blocked_wait,
+            kernel_lock_wait,
+            kernel_lock_hold,
         };
 
         struct timeline_event
@@ -242,6 +244,7 @@ namespace sogen::benchmark
             std::unordered_map<uint64_t, uint64_t> guest_thread_track_ids{};
             std::unordered_map<uint64_t, uint64_t> ready_wait_event_ids{};
             std::unordered_map<uint64_t, uint64_t> blocked_wait_event_ids{};
+            std::unordered_map<uint64_t, uint64_t> kernel_lock_wait_event_ids{};
             std::unordered_map<uint64_t, uint32_t> running_guest_thread_counts{};
             std::map<waitable_object_id, waitable_state> waitable_objects{};
             uint64_t waitable_signal_sequence{};
@@ -365,6 +368,54 @@ namespace sogen::benchmark
                 }
             }
             s.blocked_wait_event_ids.erase(it);
+        }
+
+        void begin_kernel_lock_wait(state& s, const uint64_t thread_id, const clock::time_point start)
+        {
+            if (s.kernel_lock_wait_event_ids.contains(thread_id))
+            {
+                return;
+            }
+
+            const auto event_id = s.timeline_events.size() + 1;
+            s.timeline_events.push_back({.id = event_id,
+                                         .track_id = guest_thread_track_id(s, thread_id),
+                                         .name_index = intern_timeline_name(s, "Waiting for kernel lock"),
+                                         .event_phase = s.current_phase,
+                                         .start = start - s.start,
+                                         .kind = timeline_event_kind::kernel_lock_wait});
+            s.kernel_lock_wait_event_ids.emplace(thread_id, event_id);
+        }
+
+        void finish_kernel_lock_wait(state& s, const uint64_t thread_id, const clock::time_point end)
+        {
+            const auto it = s.kernel_lock_wait_event_ids.find(thread_id);
+            if (it == s.kernel_lock_wait_event_ids.end())
+            {
+                return;
+            }
+
+            auto& event = s.timeline_events[it->second - 1];
+            event.duration = end - s.start - event.start;
+            event.completed = true;
+            s.kernel_lock_wait_event_ids.erase(it);
+        }
+
+        void record_kernel_lock_hold(state& s, const std::optional<uint64_t> guest_thread_id, const clock::time_point start,
+                                     const clock::time_point end)
+        {
+            auto& thread = current_timeline_thread;
+            const auto track_id = guest_thread_id ? guest_thread_track_id(s, *guest_thread_id) : current_timeline_track_id(s, thread);
+            const auto event_id = s.timeline_events.size() + 1;
+            const auto event_phase = s.first_frame_presented && start >= s.first_frame_time ? phase::after_first_frame : phase::startup;
+            s.timeline_events.push_back({.id = event_id,
+                                         .track_id = track_id,
+                                         .name_index = intern_timeline_name(s, "Contended kernel lock hold"),
+                                         .event_phase = event_phase,
+                                         .start = start - s.start,
+                                         .duration = end - start,
+                                         .completed = true,
+                                         .kind = timeline_event_kind::kernel_lock_hold});
         }
 
         timeline_scope begin_timeline_event(const std::string_view name, const clock::time_point start)
@@ -584,10 +635,12 @@ namespace sogen::benchmark
                 file << ',' << phase_title(event.event_phase) << ','
                      << std::chrono::duration_cast<std::chrono::nanoseconds>(event.start).count() << ','
                      << std::chrono::duration_cast<std::chrono::nanoseconds>(event.duration).count() << ',' << event.completed << ','
-                     << (event.kind == timeline_event_kind::output         ? "output"
-                         : event.kind == timeline_event_kind::ready_wait   ? "ready_wait"
-                         : event.kind == timeline_event_kind::blocked_wait ? "blocked_wait"
-                                                                           : "scope")
+                     << (event.kind == timeline_event_kind::kernel_lock_wait   ? "kernel_lock_wait"
+                         : event.kind == timeline_event_kind::kernel_lock_hold ? "kernel_lock_hold"
+                         : event.kind == timeline_event_kind::output           ? "output"
+                         : event.kind == timeline_event_kind::ready_wait       ? "ready_wait"
+                         : event.kind == timeline_event_kind::blocked_wait     ? "blocked_wait"
+                                                                               : "scope")
                      << ',';
                 write_csv_field(file, names[event.name_index]);
                 file << ',';
@@ -652,6 +705,12 @@ namespace sogen::benchmark
                         event.duration = capture_end - s.start - event.start;
                     }
                     for (const auto& [thread_id, event_id] : s.blocked_wait_event_ids)
+                    {
+                        (void)thread_id;
+                        auto& event = s.timeline_events[event_id - 1];
+                        event.duration = capture_end - s.start - event.start;
+                    }
+                    for (const auto& [thread_id, event_id] : s.kernel_lock_wait_event_ids)
                     {
                         (void)thread_id;
                         auto& event = s.timeline_events[event_id - 1];
@@ -841,6 +900,28 @@ namespace sogen::benchmark
         return current_timeline_thread.guest_thread_id;
     }
 
+    void guest_thread_kernel_lock_wait_started(const uint64_t thread_id, const clock::time_point start)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        begin_kernel_lock_wait(s, thread_id, start);
+    }
+
+    void guest_thread_kernel_lock_wait_completed(const uint64_t thread_id, const clock::time_point end)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        finish_kernel_lock_wait(s, thread_id, end);
+    }
+
+    void kernel_lock_hold_recorded(const std::optional<uint64_t> guest_thread_id, const clock::time_point start,
+                                   const clock::time_point end)
+    {
+        auto& s = benchmark_state();
+        std::lock_guard lock{s.mutex};
+        record_kernel_lock_hold(s, guest_thread_id, start, end);
+    }
+
     void waitable_object_created(const waitable_object_id object, const waitable_signal_mode mode, const uint64_t initial_signal_count)
     {
         auto& s = benchmark_state();
@@ -996,6 +1077,17 @@ namespace sogen::benchmark
                 s.running_guest_thread_counts.erase(it);
             }
         }
+        current_timeline_thread.guest_thread_id = this->previous_thread_id_;
+    }
+
+    guest_thread_identity_scope::guest_thread_identity_scope(const uint64_t thread_id)
+        : previous_thread_id_(current_timeline_thread.guest_thread_id)
+    {
+        current_timeline_thread.guest_thread_id = thread_id;
+    }
+
+    guest_thread_identity_scope::~guest_thread_identity_scope()
+    {
         current_timeline_thread.guest_thread_id = this->previous_thread_id_;
     }
 

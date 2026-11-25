@@ -655,6 +655,7 @@ namespace sogen
             }
             catch (...)
             {
+                throw;
                 return emit_failure("Unknown exception");
             }
 

@@ -1111,7 +1111,8 @@ namespace sogen
                 || info_class == ProcessPriorityClass                        //
                 || info_class == ProcessAffinityMask                         //
                 || info_class == ProcessMitigationPolicy                     //
-                || info_class == ProcessTelemetryCoverage)
+                || info_class == ProcessTelemetryCoverage                    //
+                || info_class == ProcessPowerThrottlingState)
             {
                 return STATUS_SUCCESS;
             }

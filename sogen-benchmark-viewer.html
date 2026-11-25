@@ -730,6 +730,26 @@
             cursor: help;
         }
 
+        .timeline-kernel-lock-wait {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            z-index: 0;
+            min-width: 1px;
+            background: rgba(56, 189, 248, 0.2);
+            cursor: help;
+        }
+
+        .timeline-kernel-lock-holder {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            z-index: 0;
+            min-width: 1px;
+            background: rgba(248, 113, 113, 0.2);
+            cursor: help;
+        }
+
         .timeline-event {
             position: absolute;
             z-index: 1;
@@ -1733,7 +1753,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
 
             const rows = tracks.map((track, trackIndex) => {
                 track.events.sort((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id));
-                const scopeEvents = track.events.filter((event) => event.kind !== "output" && event.kind !== "ready_wait" && event.kind !== "blocked_wait");
+                const scopeEvents = track.events.filter((event) => event.kind !== "output" && event.kind !== "ready_wait" && event.kind !== "blocked_wait" && event.kind !== "kernel_lock_wait" && event.kind !== "kernel_lock_hold");
                 let laneCount = 1;
                 for (const event of scopeEvents) {
                     laneCount = Math.max(laneCount, timelineDepth(event, allEventsById, depthCache) + 1);
@@ -1766,6 +1786,35 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
                     ].join("\n");
                     return `<div class="timeline-indirect-wait" title="${escapeHtml(title)}" style="left:${left}px;width:${width}px"></div>`;
                 }).join("");
+                const kernelLockWaitBars = track.events
+                    .filter((event) => event.kind === "kernel_lock_wait")
+                    .map((event) => {
+                        const startMs = Math.max(range.startMs, event.startMs);
+                        const endMs = Math.min(range.endMs, event.startMs + event.durationMs);
+                        const left = Math.max(0, (startMs - range.startMs) * effectiveScale);
+                        const width = Math.max(1, (endMs - startMs) * effectiveScale);
+                        const title = [
+                            "Waiting for the emulator kernel lock",
+                            track.name,
+                            `Wait duration: ${formatMs(event.durationMs)}`,
+                            event.complete ? "Lock acquired" : "Still waiting when captured",
+                        ].join("\n");
+                        return `<div class="timeline-kernel-lock-wait" title="${escapeHtml(title)}" style="left:${left}px;width:${width}px"></div>`;
+                    }).join("");
+                const kernelLockHolderBars = track.events
+                    .filter((event) => event.kind === "kernel_lock_hold")
+                    .map((event) => {
+                        const startMs = Math.max(range.startMs, event.startMs);
+                        const endMs = Math.min(range.endMs, event.startMs + event.durationMs);
+                        const left = Math.max(0, (startMs - range.startMs) * effectiveScale);
+                        const width = Math.max(1, (endMs - startMs) * effectiveScale);
+                        const title = [
+                            "Held the kernel lock while another thread waited",
+                            `Owner: ${track.name}`,
+                            `Hold duration: ${formatMs(event.durationMs)}`,
+                        ].join("\n");
+                        return `<div class="timeline-kernel-lock-holder" title="${escapeHtml(title)}" style="left:${left}px;width:${width}px"></div>`;
+                    }).join("");
                 const narrowEventGroups = new Map();
                 const eventBarHtml = [];
                 for (const event of scopeEvents) {
@@ -1845,7 +1894,7 @@ event_id,track_id,parent_event_id,phase,start_ns,duration_ns,complete,kind,name
                         <span class="timeline-track-name">${escapeHtml(track.name)}</span>
                         <span class="timeline-track-count">${integerFormat.format(track.events.length)}</span>
                     </div>
-                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${trackMilestone}${readyWaitBars}${indirectWaitBars}${eventBars}</div>`;
+                    <div class="timeline-track-content ${colorClass}" style="--track-height:${trackHeight}px">${trackMilestone}${readyWaitBars}${indirectWaitBars}${kernelLockWaitBars}${kernelLockHolderBars}${eventBars}</div>`;
             }).join("");
 
             canvas.innerHTML = `<div class="timeline-ruler-label">Tracks</div>
