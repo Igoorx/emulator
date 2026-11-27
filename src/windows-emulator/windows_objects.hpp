@@ -495,6 +495,11 @@ namespace sogen
         bool layered_blend{};
         bool layered_premultiplied_alpha{};
         uint8_t layered_constant_alpha{255};
+        bool layered_attributes_set{};
+        bool layered_update_layered{};
+        COLORREF layered_attributes_color_key{};
+        uint8_t layered_attributes_alpha{255};
+        uint32_t layered_attributes_flags{};
         bool message_only{};
         bool unicode_proc{};
 
@@ -630,6 +635,11 @@ namespace sogen
             buffer.write(this->layered_blend);
             buffer.write(this->layered_premultiplied_alpha);
             buffer.write(this->layered_constant_alpha);
+            buffer.write(this->layered_attributes_set);
+            buffer.write(this->layered_update_layered);
+            buffer.write(this->layered_attributes_color_key);
+            buffer.write(this->layered_attributes_alpha);
+            buffer.write(this->layered_attributes_flags);
             buffer.write(this->message_only);
             buffer.write(this->unicode_proc);
         }
@@ -663,6 +673,11 @@ namespace sogen
             buffer.read(this->layered_blend);
             buffer.read(this->layered_premultiplied_alpha);
             buffer.read(this->layered_constant_alpha);
+            buffer.read(this->layered_attributes_set);
+            buffer.read(this->layered_update_layered);
+            buffer.read(this->layered_attributes_color_key);
+            buffer.read(this->layered_attributes_alpha);
+            buffer.read(this->layered_attributes_flags);
             buffer.read(this->message_only);
             buffer.read(this->unicode_proc);
         }

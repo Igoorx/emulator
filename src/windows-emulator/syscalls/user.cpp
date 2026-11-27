@@ -7765,6 +7765,19 @@ namespace sogen
                 }
                 else
                 {
+                    if ((old_style & WS_EX_LAYERED) != 0 && (styles.styleNew & WS_EX_LAYERED) == 0)
+                    {
+                        win->layered_blend = false;
+                        win->layered_premultiplied_alpha = false;
+                        win->layered_constant_alpha = 255;
+                        win->layered_attributes_set = false;
+                        win->layered_update_layered = false;
+                        win->layered_attributes_color_key = 0;
+                        win->layered_attributes_alpha = 255;
+                        win->layered_attributes_flags = 0;
+                        present_existing_guest_window_surface(c, *win);
+                    }
+
                     win->ex_style = styles.styleNew;
                     win->guest.access([&](USER_WINDOW& guest_win) { guest_win.dwExStyle = styles.styleNew; });
                 }
@@ -10935,8 +10948,57 @@ namespace sogen
             return TRUE;
         }
 
-        BOOL handle_NtUserSetLayeredWindowAttributes()
+        BOOL handle_NtUserSetLayeredWindowAttributes(const syscall_context& c, const hwnd window, const COLORREF color_key,
+                                                     const uint8_t alpha, const DWORD flags)
         {
+            constexpr DWORD lwa_colorkey = 0x1;
+            constexpr DWORD lwa_alpha = 0x2;
+
+            auto* win = c.proc.windows.get(window);
+            if (!win || (win->ex_style & WS_EX_LAYERED) == 0 || win->layered_update_layered || flags == 0 ||
+                (flags & ~(lwa_colorkey | lwa_alpha)) != 0)
+            {
+                return FALSE;
+            }
+
+            win->layered_attributes_color_key = color_key;
+            win->layered_attributes_alpha = alpha;
+            win->layered_attributes_flags = flags;
+            win->layered_attributes_set = true;
+            present_existing_guest_window_surface(c, *win);
+            return TRUE;
+        }
+
+        BOOL handle_NtUserGetLayeredWindowAttributes(const syscall_context& c, const hwnd window, const emulator_pointer color_key,
+                                                     const emulator_pointer alpha, const emulator_pointer flags)
+        {
+            const auto* win = c.proc.windows.get(window);
+            if (!win)
+            {
+                set_guest_last_error(c, 1400);
+                return FALSE;
+            }
+
+            if ((win->ex_style & WS_EX_LAYERED) == 0 || !win->layered_attributes_set || win->layered_update_layered)
+            {
+                set_guest_last_error(c, 87);
+                return FALSE;
+            }
+
+            if ((color_key != 0 && !is_writable_range(c.win_emu, color_key, sizeof(win->layered_attributes_color_key))) ||
+                (alpha != 0 && !is_writable_range(c.win_emu, alpha, sizeof(win->layered_attributes_alpha))) ||
+                (flags != 0 && !is_writable_range(c.win_emu, flags, sizeof(win->layered_attributes_flags))) ||
+                (color_key != 0 && !c.win_emu.memory.try_write_memory(color_key, &win->layered_attributes_color_key,
+                                                                      sizeof(win->layered_attributes_color_key))) ||
+                (alpha != 0 &&
+                 !c.win_emu.memory.try_write_memory(alpha, &win->layered_attributes_alpha, sizeof(win->layered_attributes_alpha))) ||
+                (flags != 0 &&
+                 !c.win_emu.memory.try_write_memory(flags, &win->layered_attributes_flags, sizeof(win->layered_attributes_flags))))
+            {
+                set_guest_last_error(c, 998);
+                return FALSE;
+            }
+
             return TRUE;
         }
 
@@ -10952,6 +11014,11 @@ namespace sogen
 
             auto* win = c.proc.windows.get(window);
             if (!win || (win->ex_style & WS_EX_LAYERED) == 0)
+            {
+                return FALSE;
+            }
+
+            if (win->layered_attributes_set)
             {
                 return FALSE;
             }
@@ -11022,6 +11089,7 @@ namespace sogen
             win->layered_blend = blend_alpha;
             win->layered_premultiplied_alpha = premultiplied_alpha;
             win->layered_constant_alpha = constant_alpha;
+            win->layered_update_layered = true;
 
             update_window_geometry(c, *win, x, y, width, height, false);
             if (!source_surface)

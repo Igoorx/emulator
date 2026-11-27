@@ -57,6 +57,7 @@ namespace sogen
         bool layered{};
         bool premultiplied_alpha{};
         uint8_t constant_alpha{255};
+        std::optional<uint32_t> color_key_rgb{};
     };
 
     struct ui_extent

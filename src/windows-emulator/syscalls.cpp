@@ -930,7 +930,9 @@ namespace sogen
         BOOL handle_NtUserEnableNonClientDpiScaling();
         BOOL handle_NtUserSetImeHotKey();
         int16_t handle_NtUserVkKeyScanEx();
-        BOOL handle_NtUserSetLayeredWindowAttributes();
+        BOOL handle_NtUserSetLayeredWindowAttributes(const syscall_context& c, hwnd window, COLORREF color_key, uint8_t alpha, DWORD flags);
+        BOOL handle_NtUserGetLayeredWindowAttributes(const syscall_context& c, hwnd window, emulator_pointer color_key,
+                                                     emulator_pointer alpha, emulator_pointer flags);
         BOOL handle_NtUserSetWindowFeedbackSetting();
         BOOL handle_NtUserUpdateLayeredWindow(const syscall_context& c, hwnd window, hdc destination_dc, emulator_object<POINT> destination,
                                               emulator_object<SIZE> size, hdc source_dc, emulator_object<POINT> source, COLORREF color_key,
@@ -2183,6 +2185,7 @@ namespace sogen
         add_handler(NtGdiIntersectClipRect);
         add_handler(NtGdiRectVisible);
         add_handler(NtGdiGetCharSet);
+        add_handler(NtGdiGetSystemPaletteUse);
         add_handler(NtGdiExtSelectClipRgn);
         add_handler(NtGdiLineTo);
         add_handler(NtGdiRectangle);
@@ -2668,6 +2671,7 @@ namespace sogen
         add_handler(NtUserSetImeHotKey);
         add_handler(NtUserVkKeyScanEx);
         add_handler(NtUserSetLayeredWindowAttributes);
+        add_handler(NtUserGetLayeredWindowAttributes);
         add_handler(NtUserSetWindowFeedbackSetting);
         add_handler(NtUserUpdateLayeredWindow);
         add_handler(NtUserIsChildWindowDpiMessageEnabled);

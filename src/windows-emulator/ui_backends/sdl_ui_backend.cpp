@@ -2097,7 +2097,7 @@ namespace sogen
                 {
                     const auto destination = std::span{state.blended_pixels}.subspan(row * width, width);
                     memcpy(destination.data(), source + (row * row_stride), width * sizeof(uint32_t));
-                    apply_layered_blend(destination, surface.premultiplied_alpha, surface.constant_alpha);
+                    apply_layered_blend(destination, surface.premultiplied_alpha, surface.constant_alpha, surface.color_key_rgb);
                 }
 
                 SDL_UpdateTexture(state.texture, nullptr, state.blended_pixels.data(), static_cast<int>(width * sizeof(uint32_t)));

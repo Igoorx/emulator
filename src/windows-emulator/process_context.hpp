@@ -135,15 +135,26 @@ namespace sogen
     // alpha and have the compositor show a layered window opaque.
     inline ui_surface_desc make_window_surface_desc(const gdi_bitmap_surface& surface, const window* win)
     {
+        constexpr uint32_t lwa_colorkey = 0x1;
+        constexpr uint32_t lwa_alpha = 0x2;
+        const auto flags = win && win->layered_attributes_set ? win->layered_attributes_flags : 0u;
+        std::optional<uint32_t> color_key_rgb{};
+        if ((flags & lwa_colorkey) != 0)
+        {
+            const auto key = win->layered_attributes_color_key;
+            color_key_rgb = ((key & 0xFFu) << 16) | (key & 0xFF00u) | ((key >> 16) & 0xFFu);
+        }
+
         return ui_surface_desc{
             .width = static_cast<int>(surface.width),
             .height = static_cast<int>(surface.height),
             .stride = static_cast<int>(surface.width * sizeof(uint32_t)),
             .format = ui_surface_format::bgra8,
             .pixels = surface.pixels.data(),
-            .layered = win && win->layered_blend,
+            .layered = flags != 0 || (win && win->layered_blend),
             .premultiplied_alpha = win && win->layered_premultiplied_alpha,
-            .constant_alpha = win ? win->layered_constant_alpha : uint8_t{255},
+            .constant_alpha = (flags & lwa_alpha) != 0 ? win->layered_attributes_alpha : (win ? win->layered_constant_alpha : uint8_t{255}),
+            .color_key_rgb = color_key_rgb,
         };
     }
 
