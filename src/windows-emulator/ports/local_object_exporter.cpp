@@ -12,11 +12,16 @@ namespace sogen
                                                              0x9a, 0xf1, 0x00, 0x20, 0xaf, 0x6e, 0x72, 0xf4};
         constexpr std::array<uint8_t, 16> endpoint_mapper_interface{0x08, 0x83, 0xaf, 0xe1, 0x1f, 0x5d, 0xc9, 0x11,
                                                                     0x91, 0xa4, 0x08, 0x00, 0x2b, 0x14, 0xa0, 0xfa};
+        constexpr std::array<uint8_t, 16> scm_interface{0x1e, 0x24, 0x2f, 0x41, 0x2a, 0xc1, 0xce, 0x11,
+                                                        0xab, 0xff, 0x00, 0x20, 0xaf, 0x6e, 0x7a, 0x17};
         constexpr uint32_t endpoint_mapper_map = 3;
         constexpr std::array<uint32_t, 3> endpoint_mapper_map_procedures{endpoint_mapper_map, 7, 8};
         constexpr uint32_t endpoint_not_registered = 0x16c9a0d6;
         constexpr uint32_t maximum_reserved_ids = 0x20000;
         constexpr uint32_t maximum_object_ids = 0x100000;
+        constexpr uint32_t register_window_prop_interface_procedure = 6;
+        constexpr uint32_t get_window_prop_interface_procedure = 7;
+        constexpr uint32_t window_prop_interface_registration_id = 0x13d8;
 
         // The optional third Connect parameter, a flat NDR structure (layout from rpcss.dll's IDL).
         struct connect_process_info
@@ -144,6 +149,86 @@ namespace sogen
                                 utils::aligned_binary_writer& writer, std::vector<alpc_reply_handle>&) override
             {
                 const auto interface_id = this->bound_interface();
+                if (interface_id == scm_interface &&
+                    (procedure == register_window_prop_interface_procedure || procedure == get_window_prop_interface_procedure))
+                {
+                    try
+                    {
+                        std::vector<uint8_t> request(context.send_buffer_length);
+                        if (!win_emu.memory.try_read_memory(context.send_buffer, request.data(), request.size()))
+                        {
+                            return STATUS_ACCESS_VIOLATION;
+                        }
+                        connect_reader reader(request, writer.pointer_size());
+                        (void)reader.read<uint32_t>();
+                        const auto iid = reader.read<std::array<uint8_t, 16>>();
+                        const auto window = reader.pointer();
+                        if (procedure == register_window_prop_interface_procedure)
+                        {
+                            (void)reader.pointer();
+                            (void)reader.pointer();
+                            const auto interface_data = reader.remaining();
+                            if (interface_data.empty())
+                            {
+                                return STATUS_INVALID_PARAMETER;
+                            }
+                            this->window_prop_interfaces_.insert_or_assign(
+                                window, window_prop_registration{.iid = iid,
+                                                                 .registration_id = window_prop_interface_registration_id,
+                                                                 .object_reference =
+                                                                     std::vector<uint8_t>(interface_data.begin(), interface_data.end())});
+                            writer.write<uint32_t>(window_prop_interface_registration_id);
+                            writer.write(std::array<uint8_t, 60>{});
+                            return STATUS_SUCCESS;
+                        }
+
+                        const auto registration_id = reader.read<uint32_t>();
+                        (void)reader.read<uint32_t>();
+                        const auto registration = this->window_prop_interfaces_.find(window);
+                        if (registration == this->window_prop_interfaces_.end() || registration->second.iid != iid ||
+                            registration->second.registration_id != registration_id)
+                        {
+                            return STATUS_INVALID_HANDLE;
+                        }
+
+                        auto interface_data = registration->second.object_reference;
+                        constexpr std::array<uint8_t, 4> request_tag{'W', 'd', 't', 'H'};
+                        constexpr std::array<uint8_t, 4> response_tag{'W', 'd', 't', 'P'};
+                        // Native RPCSS rewrites the registration tags in this interface data on the get path.
+                        if (interface_data.size() >= 28)
+                        {
+                            for (size_t offset = interface_data.size() - 28; offset < interface_data.size() - 4; offset += 8)
+                            {
+                                auto tag = std::span(interface_data).subspan(offset, request_tag.size());
+                                if (std::ranges::equal(tag, request_tag))
+                                {
+                                    std::ranges::copy(response_tag, tag.begin());
+                                }
+                            }
+                            uint32_t final_flag{};
+                            std::memcpy(&final_flag, interface_data.data() + interface_data.size() - sizeof(final_flag),
+                                        sizeof(final_flag));
+                            if (final_flag == 1)
+                            {
+                                std::memset(interface_data.data() + interface_data.size() - sizeof(final_flag), 0, sizeof(final_flag));
+                            }
+                        }
+
+                        writer.write(std::array<uint8_t, 8>{});
+                        writer.write(interface_data.data(), interface_data.size());
+                        // Native RPCSS appends a 148-byte zero tail to this NDR reply.
+                        writer.write(std::array<uint8_t, 148>{});
+                        return STATUS_SUCCESS;
+                    }
+                    catch (const std::out_of_range&)
+                    {
+                        return STATUS_INVALID_PARAMETER;
+                    }
+                    catch (const std::bad_alloc&)
+                    {
+                        return STATUS_NO_MEMORY;
+                    }
+                }
                 if (interface_id != exporter_interface && interface_id != endpoint_mapper_interface)
                 {
                     return STATUS_NOT_SUPPORTED;
@@ -219,6 +304,7 @@ namespace sogen
                 buffer.write(this->next_server_oxid_);
                 buffer.write_vector(this->clients_);
                 buffer.write_map(this->apartments_);
+                buffer.write_map(this->window_prop_interfaces_);
             }
 
             void deserialize_object(utils::buffer_deserializer& buffer) override
@@ -228,9 +314,31 @@ namespace sogen
                 buffer.read(this->next_server_oxid_);
                 buffer.read_vector(this->clients_);
                 buffer.read_map(this->apartments_);
+                buffer.read_map(this->window_prop_interfaces_);
             }
 
           private:
+            struct window_prop_registration
+            {
+                std::array<uint8_t, 16> iid{};
+                uint32_t registration_id{};
+                std::vector<uint8_t> object_reference{};
+
+                void serialize(utils::buffer_serializer& buffer) const
+                {
+                    buffer.write(this->iid);
+                    buffer.write(this->registration_id);
+                    buffer.write_vector(this->object_reference);
+                }
+
+                void deserialize(utils::buffer_deserializer& buffer)
+                {
+                    buffer.read(this->iid);
+                    buffer.read(this->registration_id);
+                    buffer.read_vector(this->object_reference);
+                }
+            };
+
             struct apartment_registration
             {
                 uint64_t connection{};
@@ -661,6 +769,7 @@ namespace sogen
             uint64_t next_server_oxid_{0x100000000};
             std::vector<client_connection> clients_{};
             std::map<uint64_t, apartment_registration> apartments_{};
+            std::map<uint64_t, window_prop_registration> window_prop_interfaces_{};
         };
     }
 
