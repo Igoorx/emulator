@@ -2,7 +2,7 @@ import React from "react";
 import { Checkbox } from "./ui/checkbox";
 import { Label } from "./ui/label";
 
-import { Settings } from "@/settings";
+import { Settings, supportsV64 } from "@/settings";
 import { EnvironmentVariableList } from "./environment-variable-list";
 import { TextTooltip } from "./text-tooltip";
 import { ItemList } from "./item-list";
@@ -275,6 +275,21 @@ export class SettingsMenu extends React.Component<SettingsMenuProps, Settings> {
             }
           />
         </div>
+
+        {!isLinux && supportsV64(this.state.wasm64) && (
+          <div className="flex gap-4">
+            <Checkbox
+              id="settings-v64"
+              checked={this.state.v64}
+              onCheckedChange={(v64: boolean) => this.setState({ v64 })}
+            />
+            <SettingsLabel
+              htmlFor="settings-v64"
+              text="v64 CPU Backend"
+              tooltip="Use the v64 WebAssembly JIT for Windows x64 emulation"
+            />
+          </div>
+        )}
 
         <div className="flex gap-6 my-2">
           <Input

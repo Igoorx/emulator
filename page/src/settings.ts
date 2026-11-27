@@ -14,6 +14,7 @@ export interface Settings {
   execAccess: boolean;
   foreignAccess: boolean;
   wasm64: boolean;
+  v64: boolean;
   instructionSummary: boolean;
   ignoredFunctions: string[];
   interestingModules: string[];
@@ -35,6 +36,7 @@ export function createDefaultSettings(): Settings {
     execAccess: false,
     foreignAccess: false,
     wasm64: false,
+    v64: false,
     instructionSummary: false,
     ignoredFunctions: [],
     interestingModules: [],
@@ -68,6 +70,12 @@ export function saveSettings(settings: Settings) {
   localStorage.setItem("settings", JSON.stringify(settings));
 }
 
+export function supportsV64(wasm64: boolean): boolean {
+  return wasm64
+    ? import.meta.env.VITE_V64_WASM64 === "true"
+    : import.meta.env.VITE_V64_WASM32 === "true";
+}
+
 export function translateSettings(settings: Settings): TranslatedSettings {
   const switches: string[] = [];
   const options: string[] = [];
@@ -78,6 +86,9 @@ export function translateSettings(settings: Settings): TranslatedSettings {
     }
   } else {
     switches.push("--root-mode", "rw");
+    if (settings.v64 && supportsV64(settings.wasm64)) {
+      switches.push("--backend", "v64");
+    }
 
     switch (settings.logging) {
       case "verbose":

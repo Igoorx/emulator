@@ -233,7 +233,8 @@ namespace sogen
             const auto* data = reinterpret_cast<const uint8_t*>(pixels.data());
             // clang-format off
             EM_ASM({
-                const pixels = HEAPU8.slice($5, $5 + $6);
+                const offset = Number($5);
+                const pixels = HEAPU8.slice(offset, offset + Number($6));
                 postMessage({
                     type: 'sogen_ui',
                     command: 'present_surface',

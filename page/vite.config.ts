@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "path";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
@@ -27,6 +28,17 @@ function generateExternalCache(
   };
 }
 
+function hasV64Assets(bits: 32 | 64): boolean {
+  const directory = path.resolve(import.meta.dirname, "public", String(bits));
+  return [
+    "analyzer.js",
+    "analyzer.wasm",
+    "v64-cpu/v64-cpu.wasm",
+    "v64-cpu/tools/v64-cpu.mjs",
+    "v64-cpu/src/const.js",
+  ].every((asset) => existsSync(path.join(directory, asset)));
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -44,7 +56,7 @@ export default defineConfig({
         clientsClaim: true,
         maximumFileSizeToCacheInBytes: 256 * mb,
         cleanupOutdatedCaches: true,
-        globPatterns: ["**/*.{js,css,html,woff,woff2,wasm}"],
+        globPatterns: ["**/*.{js,mjs,css,html,woff,woff2,wasm}"],
         globIgnores: ["root.zip"],
         navigateFallbackDenylist: [/^\/root\.zip$/],
         runtimeCaching: [
@@ -62,10 +74,12 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   define: {
     "import.meta.env.VITE_BUILD_TIME": JSON.stringify(Date.now()),
+    "import.meta.env.VITE_V64_WASM32": JSON.stringify(String(hasV64Assets(32))),
+    "import.meta.env.VITE_V64_WASM64": JSON.stringify(String(hasV64Assets(64))),
   },
 });
