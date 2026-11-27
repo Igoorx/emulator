@@ -35,6 +35,20 @@ namespace sogen::gdi
             this->remove_empty();
         }
 
+        void intersect(const std::span<const RECT> areas)
+        {
+            const std::vector<RECT> current(this->rects().begin(), this->rects().end());
+            this->spilled_.clear();
+            this->count_ = 0;
+            for (const auto& rect : current)
+            {
+                for (const auto& area : areas)
+                {
+                    this->append_if_not_empty(intersection(rect, area));
+                }
+            }
+        }
+
         void subtract(const RECT& area)
         {
             const auto original_count = this->count_;
