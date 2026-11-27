@@ -26,6 +26,19 @@ namespace sogen
         web_ui_backend* g_active_web_ui_backend = nullptr;
 
         // clang-format off
+        EM_ASYNC_JS(void, sogen_web_ui_yield, (), {
+            if (ENVIRONMENT_IS_NODE) {
+                await new Promise(resolve => setImmediate(resolve));
+                return;
+            }
+
+            const channel = Module['sogenWebUiYieldChannel'] ||= new MessageChannel();
+            await new Promise(resolve => {
+                channel.port1.onmessage = resolve;
+                channel.port2.postMessage(0);
+            });
+        });
+
         EM_JS(int, initialize_web_ui_bridge, (), {
             if (globalThis.__sogenUiBridgeInitialized) {
                 return globalThis.__sogenUiBridgeAvailable ? 1 : 0;
@@ -280,10 +293,8 @@ namespace sogen
 
             void pump_events() override
             {
-                // Drain, yield to the browser (which may enqueue more via the message bridge), then
-                // drain again so freshly-arrived events are handled within this same pump call.
                 this->drain_events();
-                emscripten_sleep(0);
+                sogen_web_ui_yield();
                 this->drain_events();
             }
 
@@ -298,9 +309,8 @@ namespace sogen
 
             void deliver_external_event(const ui_event& event)
             {
-                // Always enqueue. Browser 'message' callbacks fire during emscripten_sleep(0), i.e. on the
-                // asyncify-unwound stack mid-emulation; calling the sink (and emu().stop()) re-entrantly from
-                // there is unsafe. pump_events drains the queue at a clean point, matching the SDL backend.
+                // Browser callbacks can arrive while Asyncify has unwound the emulator stack. Defer the sink
+                // until pump_events resumes so it can safely stop the guest CPU.
                 enqueue_web_ui_event(event);
             }
 
