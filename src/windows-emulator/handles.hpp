@@ -43,6 +43,8 @@ namespace sogen
             window_station,
             debug_object,
             cursor,
+            dcomposition_channel,
+            dcomposition_target,
         };
     };
 

@@ -1490,6 +1490,42 @@ namespace sogen
         }
     };
 
+    struct dcomposition_channel : ref_counted_object
+    {
+        uint64_t buffer_address{};
+        uint32_t buffer_size{};
+
+        void serialize_object(utils::buffer_serializer& buffer) const override
+        {
+            buffer.write(this->buffer_address);
+            buffer.write(this->buffer_size);
+        }
+
+        void deserialize_object(utils::buffer_deserializer& buffer) override
+        {
+            buffer.read(this->buffer_address);
+            buffer.read(this->buffer_size);
+        }
+    };
+
+    struct dcomposition_target : ref_counted_object
+    {
+        uint64_t window_handle{};
+        bool topmost{};
+
+        void serialize_object(utils::buffer_serializer& buffer) const override
+        {
+            buffer.write(this->window_handle);
+            buffer.write(this->topmost);
+        }
+
+        void deserialize_object(utils::buffer_deserializer& buffer) override
+        {
+            buffer.read(this->window_handle);
+            buffer.read(this->topmost);
+        }
+    };
+
     struct semaphore : ref_counted_object
     {
         std::u16string name{};

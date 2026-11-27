@@ -816,6 +816,8 @@ namespace sogen
 
         // process_context::handle_count() adds up these kernel object stores by hand: a store added here has to be added there too.
         handle_store<handle_types::event, event> events{};
+        handle_store<handle_types::dcomposition_channel, dcomposition_channel> dcomposition_channels{};
+        handle_store<handle_types::dcomposition_target, dcomposition_target> dcomposition_targets{};
         handle_store<handle_types::file, file> files{};
         utils::insensitive_u16string_map<file_lock_ranges> file_locks{};
         handle_store<handle_types::section, section> sections{};

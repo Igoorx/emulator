@@ -1866,6 +1866,146 @@ namespace sogen
             return STATUS_PENDING;
         }
 
+        NTSTATUS handle_NtDCompositionGetFrameStatistics(const syscall_context& /*c*/,
+                                                         const emulator_object<std::array<uint8_t, 40>> frame_statistics,
+                                                         const emulator_object<std::array<uint8_t, 20>> capability_info)
+        {
+            if (!frame_statistics.try_write(std::array<uint8_t, 40>{}) || !capability_info.try_write(std::array<uint8_t, 20>{}))
+            {
+                return STATUS_ACCESS_VIOLATION;
+            }
+            return STATUS_SUCCESS;
+        }
+
+        NTSTATUS handle_NtDCompositionCreateChannel(const syscall_context& c, const emulator_pointer channel_handle,
+                                                    const emulator_pointer buffer_size, const emulator_pointer buffer_address)
+        {
+            const emulator_object<ULONG> buffer_size_object{c.emu, buffer_size};
+            const auto requested_size = buffer_size_object.try_read();
+            if (!requested_size)
+            {
+                return STATUS_ACCESS_VIOLATION;
+            }
+
+            if (*requested_size == 0)
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
+
+            const auto aligned_size = page_align_up(*requested_size);
+            if (aligned_size > std::numeric_limits<ULONG>::max())
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
+
+            const auto highest_address = c.proc.is_wow64_process ? 0x7FFFFFFFULL : MAX_ALLOCATION_END_EXCL - 1;
+            const auto address = c.win_emu.memory.allocate_memory(static_cast<size_t>(aligned_size), memory_permission::read_write, false,
+                                                                  0, memory_region_kind::private_allocation, highest_address);
+            if (!address)
+            {
+                return STATUS_NO_MEMORY;
+            }
+
+            dcomposition_channel channel{};
+            channel.buffer_address = address;
+            channel.buffer_size = static_cast<uint32_t>(aligned_size);
+            const auto handle = c.proc.dcomposition_channels.store(std::move(channel));
+            const auto try_write_pointer = [&](const uint64_t pointer, const uint64_t value) {
+                if (c.proc.is_wow64_process)
+                {
+                    return emulator_object<uint32_t>{c.emu, pointer}.try_write(static_cast<uint32_t>(value));
+                }
+
+                return emulator_object<uint64_t>{c.emu, pointer}.try_write(value);
+            };
+
+            if (!try_write_pointer(channel_handle, handle.bits) || !buffer_size_object.try_write(static_cast<ULONG>(aligned_size)) ||
+                !try_write_pointer(buffer_address, address))
+            {
+                c.proc.dcomposition_channels.erase(handle);
+                c.win_emu.memory.release_memory(address, static_cast<size_t>(aligned_size));
+                return STATUS_ACCESS_VIOLATION;
+            }
+
+            return STATUS_SUCCESS;
+        }
+
+        NTSTATUS handle_NtDCompositionProcessChannelBatchBuffer(const syscall_context& c, const handle channel_handle,
+                                                                const ULONG buffer_size, const emulator_object<ULONG> processed_commands,
+                                                                const emulator_object<BOOLEAN> commands_pending)
+        {
+            const auto* channel = c.proc.dcomposition_channels.get(channel_handle);
+            if (!channel)
+            {
+                return STATUS_INVALID_HANDLE;
+            }
+
+            if (buffer_size > channel->buffer_size)
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
+
+            if (!processed_commands.try_write(buffer_size == 0 ? 0 : 1) || !commands_pending.try_write(FALSE))
+            {
+                return STATUS_ACCESS_VIOLATION;
+            }
+
+            return STATUS_SUCCESS;
+        }
+
+        NTSTATUS handle_NtDCompositionDestroyChannel(const syscall_context& c, const handle channel_handle)
+        {
+            const auto* channel = c.proc.dcomposition_channels.get(channel_handle);
+            if (!channel)
+            {
+                return STATUS_INVALID_HANDLE;
+            }
+
+            c.win_emu.memory.release_memory(channel->buffer_address, channel->buffer_size);
+            c.proc.dcomposition_channels.erase(channel_handle);
+            return STATUS_SUCCESS;
+        }
+
+        NTSTATUS handle_NtUserCreateDCompositionHwndTarget(const syscall_context& c, const handle window_handle, const BOOL topmost,
+                                                           const emulator_pointer target_handle)
+        {
+            const auto* window = c.proc.windows.get(window_handle);
+            if (!window)
+            {
+                return STATUS_INVALID_HANDLE;
+            }
+
+            dcomposition_target target{};
+            target.window_handle = window_handle.bits;
+            target.topmost = topmost != FALSE;
+            const auto handle = c.proc.dcomposition_targets.store(std::move(target));
+
+            const auto written = c.proc.is_wow64_process
+                                     ? emulator_object<uint32_t>{c.emu, target_handle}.try_write(static_cast<uint32_t>(handle.bits))
+                                     : emulator_object<uint64_t>{c.emu, target_handle}.try_write(handle.bits);
+            if (!written)
+            {
+                c.proc.dcomposition_targets.erase(handle);
+                return STATUS_ACCESS_VIOLATION;
+            }
+
+            return STATUS_SUCCESS;
+        }
+
+        NTSTATUS handle_NtUserDestroyDCompositionHwndTarget(const syscall_context& c, const handle window_handle, const BOOL topmost)
+        {
+            for (auto it = c.proc.dcomposition_targets.begin(); it != c.proc.dcomposition_targets.end(); ++it)
+            {
+                if (it->second.window_handle == window_handle.bits && it->second.topmost == (topmost != FALSE))
+                {
+                    c.proc.dcomposition_targets.erase(c.proc.dcomposition_targets.make_handle(it->first));
+                    return STATUS_SUCCESS;
+                }
+            }
+
+            return STATUS_INVALID_HANDLE;
+        }
+
     }
 
     // NOLINTNEXTLINE(readability-function-size,hicpp-function-size)
@@ -1877,6 +2017,12 @@ namespace sogen
         handler_mapping[#syscall] = make_syscall_handler<syscalls::handle_##syscall>(); \
     } while (0)
 
+        add_handler(NtUserCreateDCompositionHwndTarget);
+        add_handler(NtUserDestroyDCompositionHwndTarget);
+        add_handler(NtDCompositionDestroyChannel);
+        add_handler(NtDCompositionProcessChannelBatchBuffer);
+        add_handler(NtDCompositionCreateChannel);
+        add_handler(NtDCompositionGetFrameStatistics);
         add_handler(NtSetInformationThread);
         add_handler(NtSetThreadExecutionState);
         add_handler(NtSetEvent);
