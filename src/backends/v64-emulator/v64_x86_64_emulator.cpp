@@ -453,7 +453,7 @@ namespace sogen::v64
             }
 
           private:
-            v64_cpu_bridge cpu_{256u << 20};
+            v64_cpu_bridge cpu_{0x7ffff000u};
             std::unordered_map<emulator_hook*, std::shared_ptr<hook>> hooks_;
             cooperative_yield_callback cooperative_yield_;
             bool stopped_{};
