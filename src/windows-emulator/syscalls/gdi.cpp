@@ -7606,7 +7606,11 @@ namespace sogen
                                                       .source_left = present->SrcRect.left,
                                                       .source_top = present->SrcRect.top,
                                                       .source_right = present->SrcRect.right,
-                                                      .source_bottom = present->SrcRect.bottom};
+                                                      .source_bottom = present->SrcRect.bottom,
+                                                      .destination_left = present->DstRect.left,
+                                                      .destination_top = present->DstRect.top,
+                                                      .destination_right = present->DstRect.right,
+                                                      .destination_bottom = present->DstRect.bottom};
             const auto status = c.proc.dxgk.present(c.win_emu, present->hContext, request, flip.composition_surface);
             if (status != STATUS_SUCCESS)
             {
