@@ -9,6 +9,7 @@
 #include "ports/crypt_service.hpp"
 #include "ports/dns_resolver.hpp"
 #include "ports/event_log.hpp"
+#include "ports/game_config_store.hpp"
 #include "ports/lsa_policy_lookup.hpp"
 #include "ports/nsi_service.hpp"
 #include "ports/local_object_exporter.hpp"
@@ -132,15 +133,17 @@ namespace sogen
             std::optional<uint32_t> stream_id_{};
         };
 
-        // Minimal RPC stub: completes the LRPC bind and answers every call with an S_OK return and no [out]
-        // data. Enough for fire-and-forget power/notification registrations (e.g. \RPC Control\umpo) that the
-        // audio stack performs during stream setup and only checks for success.
-        struct stub_rpc_port : rpc_port
+        struct umpo_rpc_port : rpc_port
         {
-            NTSTATUS handle_rpc(windows_emulator& /*win_emu*/, uint32_t /*procedure_id*/, const lpc_request_context& /*c*/,
+            NTSTATUS handle_rpc(windows_emulator& win_emu, uint32_t procedure_id, const lpc_request_context& c,
                                 utils::aligned_binary_writer& writer, std::vector<alpc_reply_handle>& /*reply_handles*/) override
             {
-                writer.write<uint32_t>(0); // return HRESULT S_OK
+                if (this->bound_interface() == game_config_store_interface)
+                {
+                    return handle_game_config_store_call(win_emu, procedure_id, c, writer);
+                }
+                // The audio stack only checks the HRESULT from fire-and-forget power registrations.
+                writer.write<uint32_t>(0);
                 return STATUS_SUCCESS;
             }
         };
@@ -397,11 +400,9 @@ namespace sogen
             return create_crypt_service_port();
         }
 
-        if (port == u"\\RPC Control\\umpo")
+        if (port == u"\\RPC Control\\" + std::u16string(game_config_store_endpoint))
         {
-            // User-Mode Power Orchestrator. The audio stack registers a power request here while starting a
-            // stream; without a responder the render worker retries and then stalls.
-            return std::make_unique<stub_rpc_port>();
+            return std::make_unique<umpo_rpc_port>();
         }
 
         if (const auto stream_id = parse_audio_endpoint_port_name(port))
