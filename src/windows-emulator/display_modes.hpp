@@ -38,6 +38,7 @@ namespace sogen
     }};
 
     inline constexpr display_mode default_display_mode = display_modes.back();
+    inline constexpr uint32_t display_refresh_rate = 60;
 
     inline std::string to_string(const display_mode& mode)
     {

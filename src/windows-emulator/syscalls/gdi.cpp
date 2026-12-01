@@ -1,5 +1,6 @@
 #include "../std_include.hpp"
 #include "../debug_font.hpp"
+#include "../display_modes.hpp"
 #include "../emulated_display_adapter.hpp"
 #include "../emulator_utils.hpp"
 #include "../gdi_clip.hpp"
@@ -2724,6 +2725,8 @@ namespace sogen
                 case 0x58: // LOGPIXELSX
                 case 0x5A: // LOGPIXELSY
                     return k_default_dpi;
+                case 0x74: // VREFRESH
+                    return display_refresh_rate;
                 case 12:
                     return 32;
                 default:
@@ -7984,16 +7987,16 @@ namespace sogen
                 }
 
                 const emulator_object<EMU_D3DKMT_DISPLAYMODE> mode{c.emu, params.pModeList};
-                mode.access([&](EMU_D3DKMT_DISPLAYMODE& current_mode) {
-                    current_mode.Width = c.proc.display_width;
-                    current_mode.Height = c.proc.display_height;
-                    current_mode.Format = 22;
-                    current_mode.IntegerRefreshRate = 60;
-                    current_mode.RefreshRate = {.Numerator = 60, .Denominator = 1};
-                    current_mode.ScanLineOrdering = 1;
-                    current_mode.DisplayOrientation = 1;
-                    current_mode.DisplayFixedOutput = 0;
-                    current_mode.Flags = 0;
+                mode.write({
+                    .Width = c.proc.display_width,
+                    .Height = c.proc.display_height,
+                    .Format = 22,
+                    .IntegerRefreshRate = display_refresh_rate,
+                    .RefreshRate = {.Numerator = display_refresh_rate, .Denominator = 1},
+                    .ScanLineOrdering = 1,
+                    .DisplayOrientation = 1,
+                    .DisplayFixedOutput = 0,
+                    .Flags = {},
                 });
             });
 
