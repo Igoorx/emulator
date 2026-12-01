@@ -6785,6 +6785,37 @@ namespace sogen
             return STATUS_SUCCESS;
         }
 
+        NTSTATUS handle_NtGdiDdDDIQueryVideoMemoryInfo(const syscall_context& c,
+                                                       const emulator_object<EMU_D3DKMT_QUERYVIDEOMEMORYINFO> query_memory)
+        {
+            auto query = query_memory.try_read();
+            if (!query)
+            {
+                return STATUS_ACCESS_VIOLATION;
+            }
+
+            if (!dxgk_state::has_adapter(query->hAdapter) ||
+                (query->hProcess != 0 && !c.proc.is_current_process_handle(make_handle(query->hProcess))))
+            {
+                return STATUS_INVALID_HANDLE;
+            }
+
+            constexpr uint32_t local_segment = 0;
+            constexpr uint32_t non_local_segment = 1;
+            if (query->PhysicalAdapterIndex != 0 ||
+                (query->MemorySegmentGroup != local_segment && query->MemorySegmentGroup != non_local_segment))
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
+
+            query->Budget = query->MemorySegmentGroup == local_segment ? dxgk_state::dedicated_video_memory_size
+                                                                       : dxgk_state::shared_system_memory_size;
+            query->CurrentUsage = 0;
+            query->CurrentReservation = 0;
+            query->AvailableForReservation = 0;
+            return query_memory.try_write(*query) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+        }
+
         NTSTATUS handle_NtGdiDdDDIQueryAdapterInfo(const syscall_context& c,
                                                    const emulator_object<EMU_D3DKMT_QUERYADAPTERINFO> query_adapter)
         {

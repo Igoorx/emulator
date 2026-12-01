@@ -1091,6 +1091,8 @@ namespace sogen
         NTSTATUS handle_NtDxgkSetProperties(const syscall_context& c, emulator_object<EMU_D3DKMT_GET_PROPERTIES> set_properties);
         NTSTATUS handle_NtGdiDdDDICloseAdapter();
         NTSTATUS handle_NtGdiDdDDIQueryAdapterInfo(const syscall_context& c, emulator_object<EMU_D3DKMT_QUERYADAPTERINFO> query_adapter);
+        NTSTATUS handle_NtGdiDdDDIQueryVideoMemoryInfo(const syscall_context& c,
+                                                       emulator_object<EMU_D3DKMT_QUERYVIDEOMEMORYINFO> query_memory);
         NTSTATUS handle_NtGdiDdDDICreateDevice(const syscall_context& c, emulator_object<EMU_D3DKMT_CREATEDEVICE> device_desc);
         NTSTATUS handle_NtGdiDdDDISetQueuedLimit(const syscall_context& c, emulator_object<EMU_D3DKMT_SETQUEUEDLIMIT> request);
         NTSTATUS handle_NtGdiDdDDISetContextInProcessSchedulingPriority(
@@ -2407,6 +2409,7 @@ namespace sogen
         add_handler(NtDxgkSetProperties);
         add_handler(NtGdiDdDDICloseAdapter);
         add_handler(NtGdiDdDDIQueryAdapterInfo);
+        add_handler(NtGdiDdDDIQueryVideoMemoryInfo);
         add_handler(NtGdiDdDDICreateDevice);
         add_handler(NtGdiDdDDISetQueuedLimit);
         add_handler(NtGdiDdDDISetContextInProcessSchedulingPriority);

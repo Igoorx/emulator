@@ -514,6 +514,22 @@ namespace sogen
         UINT32 PrivateDriverDataSize;
     };
 
+    struct EMU_D3DKMT_QUERYVIDEOMEMORYINFO
+    {
+        UINT64 hProcess;
+        UINT32 hAdapter;
+        UINT32 MemorySegmentGroup;
+        UINT64 Budget;
+        UINT64 CurrentUsage;
+        UINT64 CurrentReservation;
+        UINT64 AvailableForReservation;
+        UINT32 PhysicalAdapterIndex;
+    };
+
+    static_assert(offsetof(EMU_D3DKMT_QUERYVIDEOMEMORYINFO, Budget) == 0x10);
+    static_assert(offsetof(EMU_D3DKMT_QUERYVIDEOMEMORYINFO, PhysicalAdapterIndex) == 0x30);
+    static_assert(sizeof(EMU_D3DKMT_QUERYVIDEOMEMORYINFO) == 0x38);
+
     struct EMU_DXGK_ISFEATUREENABLED_RESULT
     {
         UINT16 Version;
