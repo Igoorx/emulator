@@ -1232,7 +1232,7 @@ namespace sogen
                                  : gdi::clip_region::whole(surface->width, surface->height);
                 if (dc_state.has_application_clip_region)
                 {
-                    visible.intersect(std::span<const RECT>{dc_state.application_clip_region});
+                    visible.intersect(dc_state.application_clip_region, POINT{.x = origin_x, .y = origin_y});
                 }
                 return surface;
             }
@@ -5674,9 +5674,59 @@ namespace sogen
             return 0;
         }
 
-        int32_t handle_NtGdiExtSelectClipRgn(const syscall_context&, const hdc dc, const uint64_t /*region*/, const LONG /*mode*/)
+        int32_t handle_NtGdiExtSelectClipRgn(const syscall_context& c, const hdc dc, const uint64_t region, const LONG mode)
         {
-            return dc != 0 ? 1 : -1;
+            const auto dc_state = c.proc.gdi_dc_states.find(static_cast<uint32_t>(dc));
+            if (dc_state == c.proc.gdi_dc_states.end() || mode < RGN_AND || mode > RGN_COPY)
+            {
+                return RGN_ERROR;
+            }
+
+            auto& state = dc_state->second;
+            if (region == 0)
+            {
+                if (mode != RGN_COPY)
+                {
+                    return RGN_ERROR;
+                }
+
+                state.application_clip_region.clear();
+                state.has_application_clip_region = false;
+                return SIMPLEREGION;
+            }
+
+            auto clip = read_gdi_region(c, static_cast<uint32_t>(region));
+            if (!clip)
+            {
+                return RGN_ERROR;
+            }
+
+            if (mode != RGN_COPY && state.has_application_clip_region)
+            {
+                *clip = combine_regions(state.application_clip_region, *clip, mode);
+            }
+            else if (mode != RGN_COPY && mode != RGN_AND)
+            {
+                int32_t x = 0;
+                int32_t y = 0;
+                uint32_t present_handle = 0;
+                gdi::clip_region visible{};
+                if (!resolve_dc_draw_target(c, dc, x, y, present_handle, visible))
+                {
+                    return RGN_ERROR;
+                }
+
+                std::vector<RECT> initial_clip{};
+                for (const auto& rect : visible.rects())
+                {
+                    initial_clip.push_back(RECT{rect.left - x, rect.top - y, rect.right - x, rect.bottom - y});
+                }
+                *clip = combine_regions(initial_clip, *clip, mode);
+            }
+
+            state.application_clip_region = std::move(*clip);
+            state.has_application_clip_region = true;
+            return region_complexity(state.application_clip_region);
         }
 
         BOOL handle_NtGdiLineTo(const syscall_context& c, const hdc dc, const LONG x_end, const LONG y_end)

@@ -35,7 +35,7 @@ namespace sogen::gdi
             this->remove_empty();
         }
 
-        void intersect(const std::span<const RECT> areas)
+        void intersect(const std::span<const RECT> areas, const POINT origin)
         {
             const std::vector<RECT> current(this->rects().begin(), this->rects().end());
             this->spilled_.clear();
@@ -44,7 +44,8 @@ namespace sogen::gdi
             {
                 for (const auto& area : areas)
                 {
-                    this->append_if_not_empty(intersection(rect, area));
+                    const RECT translated{area.left + origin.x, area.top + origin.y, area.right + origin.x, area.bottom + origin.y};
+                    this->append_if_not_empty(intersection(rect, translated));
                 }
             }
         }
