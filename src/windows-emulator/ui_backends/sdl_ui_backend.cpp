@@ -2230,7 +2230,6 @@ namespace sogen
                         return;
                     }
                     this->active_window_ = window;
-                    this->post_event(window, WM_SETFOCUS, 0, 0);
                     this->post_event(window, WM_ACTIVATE, WA_ACTIVE, 0);
                 }
                 else
@@ -2241,7 +2240,6 @@ namespace sogen
                     }
                     this->active_window_ = 0;
                     this->post_event(window, WM_ACTIVATE, WA_INACTIVE, 0);
-                    this->post_event(window, WM_KILLFOCUS, 0, 0);
                 }
             }
 
