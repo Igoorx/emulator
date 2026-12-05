@@ -672,7 +672,8 @@ namespace sogen
                 win.guest.access([&](USER_WINDOW& guest_win) { guest_win.dwStyle = win.style; });
                 if (win.host_surface_window)
                 {
-                    c.win_emu.ui().set_window_visible(win.handle, true);
+                    const bool activate = (position.flags & SWP_NOACTIVATE) == 0 && (win.ex_style & WS_EX_NOACTIVATE) == 0;
+                    c.win_emu.ui().set_window_visible(win.handle, true, activate);
                 }
                 invalidate_window_tree(c, win);
             }
@@ -4815,7 +4816,8 @@ namespace sogen
             const bool was_visible = (win->style & WS_VISIBLE) != 0;
             const bool is_child = (win->style & WS_CHILD) != 0 && (win->style & WS_POPUP) == 0;
             const bool command_allows_activation = cmd_show != SW_SHOWNOACTIVATE && cmd_show != SW_SHOWMINNOACTIVE && cmd_show != SW_SHOWNA;
-            const bool activate_window = command_allows_activation && !is_child;
+            const bool activate_window =
+                command_allows_activation && !is_child && !win->message_only && (win->ex_style & WS_EX_NOACTIVATE) == 0;
 
             if (want_visible == was_visible)
             {
@@ -4830,7 +4832,7 @@ namespace sogen
             if (want_visible)
             {
                 visibility_flags = SWP_SHOWWINDOW;
-                if (is_child || !command_allows_activation)
+                if (!activate_window)
                 {
                     visibility_flags |= SWP_NOACTIVATE;
                 }
@@ -4850,13 +4852,12 @@ namespace sogen
                 {
                     sync_child_control_titles_from_guest(c, *win);
                 }
-                c.win_emu.ui().set_window_visible(hwnd, want_visible);
+                c.win_emu.ui().set_window_visible(hwnd, want_visible, want_visible && activate_window);
             }
 
             if (want_visible)
             {
-                orchestrator.start_show(*win, visibility_flags, activate_window, !is_child,
-                                        activate_window && !win->message_only && !is_application_active(c));
+                orchestrator.start_show(*win, visibility_flags, activate_window, !is_child, activate_window && !is_application_active(c));
 
                 if (is_child && win->parent_handle != 0)
                 {

@@ -1,4 +1,5 @@
 import { Settings, EmulatorMode, translateSettings } from "./settings";
+import { BrowserAudio } from "./browser-audio";
 
 import * as flatbuffers from "flatbuffers";
 import * as fbDebugger from "@/fb/debugger";
@@ -135,6 +136,7 @@ export class Emulator {
   logHandler: LogHandler;
   stateChangeHandler: StateChangeHandler;
   stautsUpdateHandler: StatusUpdateHandler;
+  private browserAudio = new BrowserAudio();
   terminatePromise: Promise<number | null>;
   terminateResolve: (value: number | null) => void;
   terminateReject: (reason?: unknown) => void;
@@ -232,6 +234,7 @@ export class Emulator {
   }
 
   stop() {
+    this.browserAudio.dispose();
     this.worker.terminate();
     this._flushPendingMemoryRequests();
     this.uiMessageHandlers.clear();
@@ -637,6 +640,7 @@ export class Emulator {
   }
 
   _onError(ev: ErrorEvent) {
+    this.browserAudio.dispose();
     this.worker.terminate();
 
     this.logError(`Emulator encountered fatal error: ${ev.message}`);
@@ -646,6 +650,10 @@ export class Emulator {
   }
 
   _onMessage(event: MessageEvent) {
+    if (event.data?.type === "sogen_audio") {
+      this.browserAudio.play(event.data);
+      return;
+    }
     if (event.data?.type === "sogen_ui") {
       for (const handler of this.uiMessageHandlers) {
         handler(event.data);
@@ -658,6 +666,7 @@ export class Emulator {
     } else if (event.data.message == "event") {
       this._onEvent(decodeEvent(event.data.data));
     } else if (event.data.message == "end") {
+      this.browserAudio.dispose();
       this._flushPendingMemoryRequests();
       this._setState(
         this.exit_status === 0 ? EmulationState.Success : EmulationState.Failed,

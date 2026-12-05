@@ -11,6 +11,7 @@ export interface SogenUiHostMessage {
   ex_style?: number;
   control_id?: number;
   visible?: boolean;
+  activate?: boolean;
   client_insets?: { left: number; top: number; right: number; bottom: number };
   enabled?: boolean;
   top_level?: boolean;
@@ -812,6 +813,9 @@ export function attachSogenUiHost(
         window.visible = !!message.value;
         if (!window.visible && focusedWindow === hwnd) {
           focusedWindow = focusTarget(window);
+        } else if (window.visible && message.activate && window.topLevel && !isPromotedChild(window)) {
+          focusedWindow = hwnd;
+          raiseWindow(hwnd);
         }
         break;
       }

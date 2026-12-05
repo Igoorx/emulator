@@ -922,7 +922,7 @@ namespace sogen
                 // A pagefile section keeps one persistent backing shared by every view, so unmapping a view
                 // must not free it (other views and open section handles may still reference it); it is released
                 // once the last section handle is closed and the last view is unmapped.
-                if (region_info.kind == memory_region_kind::pagefile_section_view)
+                if (memory_region_policy::is_pagefile_section_kind(region_info.kind))
                 {
                     release_pagefile_view(c, region_info.allocation_base);
                     return STATUS_SUCCESS;

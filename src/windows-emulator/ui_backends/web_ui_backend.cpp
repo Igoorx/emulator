@@ -119,7 +119,7 @@ namespace sogen
             // clang-format on
         }
 
-        void post_ui_visibility_message(const char* command, const hwnd window, const bool value)
+        void post_ui_visibility_message(const char* command, const hwnd window, const bool value, const bool activate = false)
         {
             if (!has_web_ui_bridge())
             {
@@ -132,8 +132,9 @@ namespace sogen
                     command: UTF8ToString($0),
                     hwnd: Number($1 >>> 0),
                     value: Boolean($2),
+                    activate: Boolean($3),
                 });
-            }, command, static_cast<uint32_t>(window), value ? 1 : 0);
+            }, command, static_cast<uint32_t>(window), value ? 1 : 0, activate ? 1 : 0);
             // clang-format on
         }
 
@@ -347,9 +348,9 @@ namespace sogen
                 post_ui_relationship_message(window, parent, owner, top_level);
             }
 
-            void set_window_visible(const hwnd window, const bool visible, const bool /*activate*/) override
+            void set_window_visible(const hwnd window, const bool visible, const bool activate) override
             {
-                post_ui_visibility_message("set_visible", window, visible);
+                post_ui_visibility_message("set_visible", window, visible, activate);
             }
 
             void set_window_enabled(const hwnd window, const bool enabled) override

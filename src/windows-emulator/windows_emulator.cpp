@@ -1167,6 +1167,7 @@ namespace sogen
             {
                 // With workers, the thread calling start() pumps UI events instead.
                 this->ui_backend_->pump_events();
+                this->callbacks.on_audio_poll();
                 this->callbacks.on_scheduler_iteration();
             }
 
@@ -2192,6 +2193,7 @@ namespace sogen
             {
                 this->ui_backend_->pump_events();
             }
+            this->callbacks.on_audio_poll();
             this->callbacks.on_scheduler_iteration();
             this->debugger_.run_pending_tasks(vcpu.cpu.index());
             lock.lock();

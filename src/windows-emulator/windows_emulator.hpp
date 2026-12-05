@@ -60,6 +60,7 @@ namespace sogen
         utils::callback_list<void(const mapped_module& mod, const mapped_section& section, uint64_t address)> on_section_first_execution{};
         opt_func<void(uint64_t address)> on_instruction{};
         opt_func<void()> on_scheduler_iteration{};
+        utils::callback_list<void()> on_audio_poll{};
         opt_func<void(io_device& device, std::u16string_view device_name, ULONG code)> on_ioctrl{};
         opt_func<void(uint32_t fail_code)> on_fast_fail{};
     };

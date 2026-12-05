@@ -1,6 +1,7 @@
 #include "window_show_orchestrator.hpp"
 
 #include "syscall_utils.hpp"
+#include "windows_emulator.hpp"
 
 namespace sogen
 {
@@ -42,7 +43,8 @@ namespace sogen
         this->allocate_window_positions(win, visibility_flags);
         this->data_.erase_background_dc = syscalls::create_gdi_window_dc(this->context_, win.handle);
 
-        if (activate_window)
+        const auto activate = activate_window && !win.message_only && (win.ex_style & WS_EX_NOACTIVATE) == 0;
+        if (activate)
         {
             const EMU_WINDOWPOS activation_position{
                 .hwnd = win.handle,
@@ -71,7 +73,7 @@ namespace sogen
         }
         this->data_.message_queue.push_back({.message = WM_NCPAINT, .wParam = k_hrgn_window, .lParam = 0});
 
-        if (activate_window)
+        if (activate)
         {
             this->data_.message_queue.push_back({.message = WM_SETFOCUS, .wParam = 0, .lParam = 0});
             this->data_.message_queue.push_back({.message = WM_ACTIVATE, .wParam = 1, .lParam = 0});
@@ -194,6 +196,15 @@ namespace sogen
         {
             const auto message = this->data_.message_queue.back();
             this->data_.message_queue.pop_back();
+
+            if (message.message == WM_SETFOCUS)
+            {
+                this->context_.win_emu.set_foreground_window(win->handle);
+            }
+            else if (message.message == WM_KILLFOCUS && this->context_.proc.foreground_window == win->handle)
+            {
+                this->context_.win_emu.set_foreground_window(0);
+            }
 
             if (message.message == WM_WINDOWPOSCHANGING)
             {

@@ -369,13 +369,10 @@ namespace sogen
             return result;
         }
 
-        // Emulates the audio endpoint's hardware DMA. The render section handed to the guest is backed by a
-        // host-owned buffer aliased into the guest address space (allocate_host_memory), so the guest and this
-        // object share the exact same memory. A host thread drains that buffer at the device rate: it forwards
-        // newly committed PCM to the host sink and advances the play cursor so the guest's render loop sees the
-        // buffer emptying and keeps producing. Because the buffer is plain host memory, the thread touches it
-        // directly -- no memory-access hooks (which the WHP backend does not honor) and no calls into the CPU
-        // backend from a foreign thread (which is not thread-safe).
+        // Emulates the audio endpoint's hardware DMA. The stream reads committed PCM and advances the guest's
+        // play cursor. A native worker can access the shared host buffer directly. Guest-owned buffers must be
+        // drained on the emulator thread because accessing them calls into the CPU backend. Emscripten also
+        // polls on the emulator thread because its build lacks host threads.
         class render_stream
         {
             enum class worker_status
@@ -434,21 +431,9 @@ namespace sogen
                   stream_format_(format),
                   cursors_(cursors),
                   buffer_bytes_(buffer_bytes),
-                  section_size_(section_size),
-                  host_storage_(static_cast<size_t>(section_size))
+                  section_size_(section_size)
             {
-                this->initialize_host_storage();
-                std::memcpy(this->host_ptr_, control_header, control_header_size);
-
-                this->guest_address_ = win_emu.memory.allocate_host_memory(static_cast<size_t>(section_size), this->host_ptr_,
-                                                                           memory_permission::read_write, win_emu.highest_user_address());
-                if (this->guest_address_ == 0)
-                {
-                    return;
-                }
-
-                this->mapped_ = true;
-                this->start();
+                this->map_storage(0, {control_header, control_header_size});
             }
 
             render_stream(windows_emulator& win_emu, state restored)
@@ -459,31 +444,24 @@ namespace sogen
                   cursors_(restored.cursors),
                   buffer_bytes_(restored.buffer_bytes),
                   section_size_(restored.section_size),
-                  guest_address_(restored.guest_address),
-                  submitted_(restored.submitted),
-                  host_storage_(validated_storage_size(restored))
+                  submitted_(restored.submitted)
             {
-                this->initialize_host_storage();
-                std::memcpy(this->host_ptr_, restored.contents.data(), restored.contents.size());
-
-                if (!win_emu.memory.host_window_is_free(this->guest_address_, static_cast<size_t>(this->section_size_)))
+                validate_storage(restored);
+                if (!this->map_storage(restored.guest_address, restored.contents))
                 {
                     throw std::runtime_error("[audio-service] Cannot restore render stream: saved guest buffer address is unavailable");
                 }
 
-                if (!win_emu.memory.allocate_host_memory_at(this->guest_address_, static_cast<size_t>(this->section_size_), this->host_ptr_,
-                                                            memory_permission::read_write))
-                {
-                    throw std::runtime_error("[audio-service] Cannot restore render stream: saved guest buffer address is unavailable");
-                }
-
-                this->mapped_ = true;
                 // The prior backend queue is opaque and no longer exists, so only samples not submitted before the snapshot remain pending.
                 this->write_play_cursor(std::max(this->read_cursor(this->cursors_.play), this->submitted_));
             }
 
             ~render_stream()
             {
+                if (this->poll_callback_)
+                {
+                    this->win_emu_.callbacks.on_audio_poll.remove(*this->poll_callback_);
+                }
                 this->worker_status_.store(worker_status::stopping, std::memory_order_release);
                 this->worker_status_.notify_all();
                 if (this->thread_.joinable())
@@ -492,7 +470,7 @@ namespace sogen
                 }
 
                 this->output_.reset();
-                if (this->mapped_)
+                if (this->guest_address_)
                 {
                     this->win_emu_.memory.release_memory(this->guest_address_, static_cast<size_t>(this->section_size_));
                 }
@@ -510,7 +488,26 @@ namespace sogen
 
             void start()
             {
-                this->thread_ = std::thread(&render_stream::run, this);
+#ifdef OS_EMSCRIPTEN
+                constexpr bool has_host_threads = false;
+#else
+                constexpr bool has_host_threads = true;
+#endif
+                if (!has_host_threads || this->guest_storage_)
+                {
+                    this->poll_callback_ = this->win_emu_.callbacks.on_audio_poll.add([this] {
+                        const auto now = std::chrono::steady_clock::now();
+                        if (now >= this->next_poll_)
+                        {
+                            this->next_poll_ = now + k_poll_interval;
+                            this->poll(now);
+                        }
+                    });
+                }
+                else
+                {
+                    this->thread_ = std::thread(&render_stream::run, this);
+                }
             }
 
             void set_render_event(const uint64_t event)
@@ -521,6 +518,10 @@ namespace sogen
             // Holds the render thread between two polls, so its state stays put until resume_worker().
             void pause_worker() const
             {
+                if (!this->thread_.joinable())
+                {
+                    return;
+                }
                 auto status = worker_status::running;
                 while (!this->worker_status_.compare_exchange_strong(status, worker_status::pause_requested, std::memory_order_acq_rel,
                                                                      std::memory_order_acquire))
@@ -549,6 +550,10 @@ namespace sogen
 
             void resume_worker() const
             {
+                if (!this->thread_.joinable())
+                {
+                    return;
+                }
                 auto expected = worker_status::paused;
                 this->worker_status_.compare_exchange_strong(expected, worker_status::running, std::memory_order_release,
                                                              std::memory_order_relaxed);
@@ -566,14 +571,16 @@ namespace sogen
                 result.section_size = this->section_size_;
                 result.guest_address = this->guest_address_;
                 result.submitted = this->submitted_;
-                result.contents.assign(this->host_ptr_, this->host_ptr_ + this->section_size_);
+                result.contents.resize(static_cast<size_t>(this->section_size_));
+                this->read_storage(0, result.contents);
                 return result;
             }
 
           private:
+            static constexpr auto k_poll_interval = std::chrono::milliseconds(5);
             static constexpr size_t k_audio_page_size = 0x1000;
 
-            static size_t validated_storage_size(const state& restored)
+            static void validate_storage(const state& restored)
             {
                 if (restored.section_size > std::numeric_limits<size_t>::max() - k_audio_page_size ||
                     restored.contents.size() != restored.section_size || restored.section_size < k_render_data_offset ||
@@ -583,39 +590,91 @@ namespace sogen
                 {
                     throw std::runtime_error("[audio-service] Cannot restore invalid render stream storage");
                 }
-
-                return static_cast<size_t>(restored.section_size);
             }
 
-            void initialize_host_storage()
+            bool map_storage(const uint64_t address, const std::span<const uint8_t> contents)
             {
-                this->host_ptr_ = this->host_storage_.data();
+                auto& memory = this->win_emu_.memory;
+                const auto highest_address = this->win_emu_.highest_user_address();
+                const auto size = static_cast<size_t>(this->section_size_);
+                constexpr auto permissions = memory_permission::read_write;
+                this->guest_storage_ = memory.create_guest_section_backing(size);
+                if (this->guest_storage_)
+                {
+                    this->write_storage(0, contents);
+                    const auto base = address ? address
+                                              : memory.find_free_allocation_base(size, 0, ALLOCATION_GRANULARITY, MIN_ALLOCATION_ADDRESS,
+                                                                                 highest_address);
+                    if (!base || !memory.map_guest_section_view(*this->guest_storage_, 0, base, size, permissions))
+                    {
+                        return false;
+                    }
+                    this->guest_address_ = base;
+                    return true;
+                }
+
+                this->host_storage_ = utils::shared_host_buffer{size};
+                this->write_storage(0, contents);
+                if (address)
+                {
+                    if (memory.host_window_is_free(address, size) &&
+                        memory.allocate_host_memory_at(address, size, this->host_storage_.data(), permissions))
+                    {
+                        this->guest_address_ = address;
+                    }
+                }
+                else
+                {
+                    this->guest_address_ = memory.allocate_host_memory(size, this->host_storage_.data(), permissions, highest_address);
+                }
+                return this->guest_address_ != 0;
+            }
+
+            void read_storage(const size_t offset, const std::span<uint8_t> bytes) const
+            {
+                if (this->guest_storage_)
+                {
+                    this->guest_storage_->read(offset, bytes);
+                }
+                else
+                {
+                    std::memcpy(bytes.data(), this->host_storage_.data() + offset, bytes.size());
+                }
+            }
+
+            void write_storage(const size_t offset, const std::span<const uint8_t> bytes)
+            {
+                if (this->guest_storage_)
+                {
+                    this->transfer_.assign(bytes.begin(), bytes.end());
+                    this->guest_storage_->write(offset, this->transfer_);
+                }
+                else
+                {
+                    std::memcpy(this->host_storage_.data() + offset, bytes.data(), bytes.size());
+                }
             }
 
             uint64_t read_cursor(const uint32_t offset) const
             {
                 uint64_t value = 0;
-                std::memcpy(&value, this->host_ptr_ + offset, sizeof(value));
+                this->read_storage(offset, {reinterpret_cast<uint8_t*>(&value), sizeof(value)});
                 return value;
             }
 
             void write_play_cursor(const uint64_t value)
             {
-                std::memcpy(this->host_ptr_ + this->cursors_.play, &value, sizeof(value));
+                const std::span bytes{reinterpret_cast<const uint8_t*>(&value), sizeof(value)};
+                this->write_storage(this->cursors_.play, bytes);
                 // audioses uses this separate position for IAudioClock when the hardware clock is unavailable.
-                std::memcpy(this->host_ptr_ + this->cursors_.play + k_clock_position_from_play_cursor, &value, sizeof(value));
+                this->write_storage(this->cursors_.play + k_clock_position_from_play_cursor, bytes);
             }
 
             void run()
             {
-                bool started = false;
-                uint64_t play_base{};
-                std::chrono::steady_clock::time_point anchor{};
-                std::chrono::steady_clock::time_point next_signal{};
-
                 while (true)
                 {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    std::this_thread::sleep_for(k_poll_interval);
 
                     auto status = this->worker_status_.load(std::memory_order_acquire);
                     if (status == worker_status::stopping)
@@ -638,103 +697,119 @@ namespace sogen
                         continue;
                     }
 
-                    const auto write = this->read_cursor(this->cursors_.write);
-                    if (write == 0)
+                    this->poll(std::chrono::steady_clock::now());
+                }
+            }
+
+            void submit_audio(const size_t offset, const size_t size)
+            {
+                if (this->guest_storage_)
+                {
+                    this->transfer_.resize(size);
+                    this->read_storage(k_render_data_offset + offset, this->transfer_);
+                    this->output_->submit(this->transfer_.data(), size);
+                }
+                else
+                {
+                    this->output_->submit(this->host_storage_.data() + k_render_data_offset + offset, size);
+                }
+            }
+
+            void poll(const std::chrono::steady_clock::time_point now)
+            {
+                const auto write = this->read_cursor(this->cursors_.write);
+                if (write == 0)
+                {
+                    return;
+                }
+
+                if (!this->started_)
+                {
+                    this->started_ = true;
+                    this->play_base_ = this->read_cursor(this->cursors_.play);
+                    this->anchor_ = now;
+                }
+
+                // A host output is not carried over from a snapshot, so a restored stream opens its own again.
+                if (!this->output_opened_)
+                {
+                    this->output_opened_ = true;
+                    this->output_ = this->win_emu_.audio().open_output(this->stream_format_.host_format);
+                }
+
+                uint64_t play{};
+
+                // The cursors are guest memory, so a corrupt write cursor must not make the host replay the ring
+                // without end: at most one ring is new since the last poll, a cursor that went backwards starts
+                // over, and a device that reports its queue never holds more than a second of this stream. Whatever
+                // does not fit is dropped, keeping the newest whole frames.
+                const uint64_t ring_bytes = this->buffer_bytes_;
+                const uint64_t pending = write >= this->submitted_ ? write - this->submitted_ : write;
+                const auto maximum_queued = std::min<uint64_t>(this->stream_format_.average_bytes_per_second, k_maximum_host_queue_bytes);
+
+                if (this->output_)
+                {
+                    const auto queued_before = this->output_->queued_bytes().value_or(0);
+                    auto budget = queued_before < maximum_queued ? maximum_queued - queued_before : 0;
+                    budget -= budget % this->stream_format_.block_align;
+                    const uint64_t start = write - std::min({pending, ring_bytes, budget});
+
+                    for (uint64_t pos = start; pos < write;)
                     {
-                        continue;
+                        const uint64_t ring_offset = pos % this->buffer_bytes_;
+                        const uint64_t chunk = std::min<uint64_t>(write - pos, this->buffer_bytes_ - ring_offset);
+                        this->submit_audio(static_cast<size_t>(ring_offset), static_cast<size_t>(chunk));
+                        pos += chunk;
                     }
 
-                    if (!started)
+                    // Advance the play cursor so the guest sees genuine backpressure. Prefer deriving it from
+                    // what the device actually played (everything submitted minus what is still queued) plus a
+                    // fixed cushion: a wall-clock estimate drifts ahead of the device clock, so the host queue
+                    // grows without bound and latency creeps up to seconds the longer playback runs. The
+                    // cushion keeps the sink from starving, since the guest's own buffer is far too small to
+                    // serve as one. Fall back to the clock when the sink cannot report its queue.
+                    uint64_t played{};
+                    if (const auto queued = this->output_->queued_bytes())
                     {
-                        started = true;
-                        play_base = this->read_cursor(this->cursors_.play);
-                        anchor = std::chrono::steady_clock::now();
-                    }
-
-                    // A host output is not carried over from a snapshot, so a restored stream opens its own again.
-                    if (!this->output_opened_)
-                    {
-                        this->output_opened_ = true;
-                        this->output_ = this->win_emu_.audio().open_output(this->stream_format_.host_format);
-                    }
-
-                    uint64_t play{};
-
-                    // The cursors are guest memory, so a corrupt write cursor must not make the host replay the ring
-                    // without end: at most one ring is new since the last poll, a cursor that went backwards starts
-                    // over, and a device that reports its queue never holds more than a second of this stream. Whatever
-                    // does not fit is dropped, keeping the newest whole frames.
-                    const uint64_t ring_bytes = this->buffer_bytes_;
-                    const uint64_t pending = write >= this->submitted_ ? write - this->submitted_ : write;
-                    const auto maximum_queued =
-                        std::min<uint64_t>(this->stream_format_.average_bytes_per_second, k_maximum_host_queue_bytes);
-
-                    if (this->output_)
-                    {
-                        const auto queued_before = this->output_->queued_bytes().value_or(0);
-                        auto budget = queued_before < maximum_queued ? maximum_queued - queued_before : 0;
-                        budget -= budget % this->stream_format_.block_align;
-                        const uint64_t start = write - std::min({pending, ring_bytes, budget});
-
-                        for (uint64_t pos = start; pos < write;)
-                        {
-                            const uint64_t ring_offset = pos % this->buffer_bytes_;
-                            const uint64_t chunk = std::min<uint64_t>(write - pos, this->buffer_bytes_ - ring_offset);
-                            this->output_->submit(this->host_ptr_ + k_render_data_offset + ring_offset, static_cast<size_t>(chunk));
-                            pos += chunk;
-                        }
-
-                        // Advance the play cursor so the guest sees genuine backpressure. Prefer deriving it from
-                        // what the device actually played (everything submitted minus what is still queued) plus a
-                        // fixed cushion: a wall-clock estimate drifts ahead of the device clock, so the host queue
-                        // grows without bound and latency creeps up to seconds the longer playback runs. The
-                        // cushion keeps the sink from starving, since the guest's own buffer is far too small to
-                        // serve as one. Fall back to the clock when the sink cannot report its queue.
-                        uint64_t played{};
-                        if (const auto queued = this->output_->queued_bytes())
-                        {
-                            const auto consumed = write > *queued ? write - *queued : 0;
-                            const auto cushion = this->stream_format_.average_bytes_per_second * k_host_queue_cushion_ms / 1000;
-                            played = consumed + cushion;
-                        }
-                        else
-                        {
-                            const auto elapsed_ns =
-                                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - anchor).count();
-                            played = play_base +
-                                     this->stream_format_.average_bytes_per_second * static_cast<uint64_t>(elapsed_ns) / k_ns_per_second;
-                        }
-                        play = std::min(played, write);
+                        const auto consumed = write > *queued ? write - *queued : 0;
+                        const auto cushion = this->stream_format_.average_bytes_per_second * k_host_queue_cushion_ms / 1000;
+                        played = consumed + cushion;
                     }
                     else
                     {
-                        // No host audio device (e.g. headless / CI): keep the play cursor level with the write cursor so
-                        // the guest's render loop never blocks waiting for a buffer that nothing drains.
-                        play = write;
+                        const auto elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - this->anchor_).count();
+                        played = this->play_base_ +
+                                 this->stream_format_.average_bytes_per_second * static_cast<uint64_t>(elapsed_ns) / k_ns_per_second;
                     }
-
-                    this->write_play_cursor(play);
-
-                    // Wake an EVENTCALLBACK client: it fills one buffer, then waits on its render event for the
-                    // engine to report an elapsed period before writing more. Pace that to one wake per period,
-                    // like a real engine -- firing on every poll tick only wakes the client to find no new space,
-                    // and each wake costs a guest thread dispatch. Drive it from the clock rather than from how far
-                    // the play cursor moved: the cursor never passes the write cursor, so a client that wakes
-                    // without writing would stall it and never be woken again. Keep the wakes on a fixed period
-                    // grid: poll ticks don't line up with periods, and clients such as XAudio2 render exactly one
-                    // period per wake, so signalling a period after the previous wake falls behind the device
-                    // rate and starves the sink. A bounded lag lets late wakes catch up without bursting after a
-                    // long stall.
-                    const auto now = std::chrono::steady_clock::now();
-                    const auto render_event = this->render_event_.load(std::memory_order_relaxed);
-                    if (render_event && now >= next_signal)
-                    {
-                        this->win_emu_.request_guest_event_signal(make_handle(render_event), k_maximum_pending_render_wakes);
-                        next_signal = std::max(next_signal + k_device_period, now - k_maximum_render_event_lag);
-                    }
-
-                    this->submitted_ = write;
+                    play = std::min(played, write);
                 }
+                else
+                {
+                    // No host audio device (e.g. headless / CI): keep the play cursor level with the write cursor so
+                    // the guest's render loop never blocks waiting for a buffer that nothing drains.
+                    play = write;
+                }
+
+                this->write_play_cursor(play);
+
+                // Wake an EVENTCALLBACK client: it fills one buffer, then waits on its render event for the
+                // engine to report an elapsed period before writing more. Pace that to one wake per period,
+                // like a real engine -- firing on every poll tick only wakes the client to find no new space,
+                // and each wake costs a guest thread dispatch. Drive it from the clock rather than from how far
+                // the play cursor moved: the cursor never passes the write cursor, so a client that wakes
+                // without writing would stall it and never be woken again. Keep the wakes on a fixed period
+                // grid: poll ticks don't line up with periods, and clients such as XAudio2 render exactly one
+                // period per wake, so signalling a period after the previous wake falls behind the device
+                // rate and starves the sink. A bounded lag lets late wakes catch up without bursting after a
+                // long stall.
+                const auto render_event = this->render_event_.load(std::memory_order_relaxed);
+                if (render_event && now >= this->next_signal_)
+                {
+                    this->win_emu_.request_guest_event_signal(make_handle(render_event), k_maximum_pending_render_wakes);
+                    this->next_signal_ = std::max(this->next_signal_ + k_device_period, now - k_maximum_render_event_lag);
+                }
+
+                this->submitted_ = write;
             }
 
             static constexpr uint64_t k_ns_per_second = 1'000'000'000ULL;
@@ -751,8 +826,14 @@ namespace sogen
             uint64_t guest_address_{0};
             uint64_t submitted_{};
             utils::shared_host_buffer host_storage_;
-            uint8_t* host_ptr_{nullptr};
-            bool mapped_{};
+            std::unique_ptr<guest_section_backing> guest_storage_{};
+            std::vector<uint8_t> transfer_{};
+            std::optional<utils::callback_id_type> poll_callback_{};
+            bool started_{};
+            uint64_t play_base_{};
+            std::chrono::steady_clock::time_point anchor_{};
+            std::chrono::steady_clock::time_point next_signal_{};
+            std::chrono::steady_clock::time_point next_poll_{};
             mutable std::atomic<worker_status> worker_status_{worker_status::running};
             std::thread thread_;
         };
@@ -1264,9 +1345,6 @@ namespace sogen
                     render_control_header = to_control_data_v0(render_control_header, format.wave_format.extra_size);
                 }
 
-                // Back the render section with a host-owned buffer aliased into the guest and drained by a host
-                // thread (see render_stream). The guest maps this same memory as the shared audio buffer, so the
-                // drain thread reads the committed PCM and advances the play cursor without any CPU-backend hooks.
                 detach_render_stream(win_emu, stream);
                 const auto cursors = control_data_v1 ? k_control_data_v1_cursors : k_control_data_v0_cursors;
                 stream.render = std::make_unique<render_stream>(win_emu, *id, format, cursors, buffer_bytes, render_section_size,
@@ -1277,6 +1355,7 @@ namespace sogen
                     stream.render.reset();
                     return STATUS_NO_MEMORY;
                 }
+                stream.render->start();
                 render_section.backing_address = backing;
 
                 const auto section_handle = win_emu.process.sections.store(std::move(render_section));
