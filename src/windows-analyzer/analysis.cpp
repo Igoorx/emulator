@@ -9,6 +9,7 @@
 
 #if defined(OS_EMSCRIPTEN) && !defined(SOGEN_EMSCRIPTEN_SUPPORT_NODEJS)
 #include <event_handler.hpp>
+#include <chrono>
 #endif
 
 #define STR_VIEW_VA(str) static_cast<int>((str).size()), (str).data()
@@ -1012,6 +1013,20 @@ namespace sogen
         cb.on_thread_set_name = make_callback(c, handle_thread_set_name);
 
         cb.on_instruction = make_callback(c, handle_instruction);
+#if defined(OS_EMSCRIPTEN) && !defined(SOGEN_EMSCRIPTEN_SUPPORT_NODEJS)
+        if (!c.win_emu->uses_instruction_precision())
+        {
+            cb.on_scheduler_iteration = [&c, next_update = std::chrono::steady_clock::time_point{}]() mutable {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= next_update)
+                {
+                    next_update = now + std::chrono::milliseconds{100};
+                    debugger::event_context ec{.win_emu = *c.win_emu};
+                    debugger::handle_events(ec);
+                }
+            };
+        }
+#endif
         cb.on_debug_string.add(make_callback(c, handle_debug_string));
         cb.on_generic_access = make_callback(c, handle_generic_access);
         cb.on_generic_activity = make_callback(c, handle_generic_activity);

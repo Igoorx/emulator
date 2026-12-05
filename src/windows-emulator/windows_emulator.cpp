@@ -1167,6 +1167,7 @@ namespace sogen
             {
                 // With workers, the thread calling start() pumps UI events instead.
                 this->ui_backend_->pump_events();
+                this->callbacks.on_scheduler_iteration();
             }
 
             if (this->use_relative_time_)
@@ -2191,6 +2192,7 @@ namespace sogen
             {
                 this->ui_backend_->pump_events();
             }
+            this->callbacks.on_scheduler_iteration();
             this->debugger_.run_pending_tasks(vcpu.cpu.index());
             lock.lock();
 
@@ -2215,8 +2217,11 @@ namespace sogen
             // Guest code executes with the kernel lock released; hook callbacks
             // (syscalls, exceptions, exec hooks) re-acquire it on VM exit.
             lock.unlock();
+            const auto retired_before = vcpu.cpu.retired_instruction_count();
             vcpu.cpu.start(count);
+            const auto retired = retired_before ? vcpu.cpu.retired_instruction_count().value() - *retired_before : 0;
             lock.lock();
+            this->executed_instructions_ += retired;
 
             if (!vcpu.switch_thread && !vcpu.cpu.has_violation())
             {

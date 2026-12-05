@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace sogen
@@ -31,6 +32,11 @@ namespace sogen
         virtual bool has_violation() const = 0;
 
         virtual bool supports_instruction_counting() const = 0;
+
+        virtual std::optional<uint64_t> retired_instruction_count() const
+        {
+            return std::nullopt;
+        }
 
         // Whether stop() may be safely called from a different thread while the CPU is executing.
         // Hypervisor-backed backends can cancel execution from any thread; the JIT/interpreter

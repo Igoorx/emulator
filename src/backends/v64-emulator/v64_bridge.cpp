@@ -106,6 +106,13 @@ namespace sogen
             });
         });
 
+        EM_JS(int, sogen_v64_retired_instruction_count, (int handle, double* result), {
+            return sogenV64.call(handle, cpu => {
+                const bytes = sogenV64.bytes(result, 8);
+                new DataView(bytes.buffer, bytes.byteOffset, 8).setFloat64(0, cpu.retiredInstructions, true);
+            });
+        });
+
         EM_JS(int, sogen_v64_write_control, (int handle, uint32_t reg, uint64_t value), {
             let written;
             return sogenV64.call(handle, cpu => written = cpu.writeControl(reg, value)) && Number(written);
@@ -342,6 +349,13 @@ namespace sogen
         uint64_t result{};
         check_status(sogen_v64_read_control(this->handle_, static_cast<uint32_t>(reg), &result), "v64 control read failed");
         return result;
+    }
+
+    uint64_t v64_cpu_bridge::retired_instruction_count() const
+    {
+        double result{};
+        check_status(sogen_v64_retired_instruction_count(this->handle_, &result), "v64 instruction count read failed");
+        return static_cast<uint64_t>(result);
     }
 
     bool v64_cpu_bridge::write_control(const v64_control reg, const uint64_t value)

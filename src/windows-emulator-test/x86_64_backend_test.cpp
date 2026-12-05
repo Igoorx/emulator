@@ -256,7 +256,7 @@ namespace sogen::test
         EXPECT_GT(cpu.read_memory<uint64_t>(counters), 0u);
         EXPECT_GT(cpu.read_memory<uint64_t>(counters + 8), 0u);
         EXPECT_TRUE(v64_test_host_task_ready());
-        EXPECT_EQ(win.get_executed_instructions(), 0u);
+        EXPECT_GT(win.get_executed_instructions(), 0u);
     }
 #endif
 #endif

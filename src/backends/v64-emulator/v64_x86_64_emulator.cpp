@@ -170,6 +170,11 @@ namespace sogen::v64
                 return false;
             }
 
+            std::optional<uint64_t> retired_instruction_count() const override
+            {
+                return this->cpu_.retired_instruction_count();
+            }
+
             bool is_stop_thread_safe() const override
             {
                 return false;

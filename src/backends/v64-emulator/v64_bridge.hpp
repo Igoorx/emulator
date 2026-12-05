@@ -92,6 +92,7 @@ namespace sogen
         void write_gpr(uint32_t index, uint64_t value);
         void set_rip(uint64_t rip);
         uint64_t read_control(v64_control reg) const;
+        uint64_t retired_instruction_count() const;
         bool write_control(v64_control reg, uint64_t value);
         void read_xmm(uint32_t index, std::span<std::byte, 16> bytes) const;
         void write_xmm(uint32_t index, std::span<const std::byte, 16> bytes);
