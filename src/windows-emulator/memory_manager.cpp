@@ -202,7 +202,8 @@ namespace sogen
 
         for (const auto& reserved_region : this->reserved_regions_)
         {
-            if (reserved_region.second.kind == memory_region_kind::mmio)
+            if (reserved_region.second.kind == memory_region_kind::mmio ||
+                reserved_region.second.kind == memory_region_kind::guest_pagefile_section_view)
             {
                 continue;
             }
@@ -236,7 +237,7 @@ namespace sogen
         for (auto i = this->reserved_regions_.begin(); i != this->reserved_regions_.end();)
         {
             auto& reserved_region = i->second;
-            if (reserved_region.kind == memory_region_kind::mmio)
+            if (reserved_region.kind == memory_region_kind::mmio || reserved_region.kind == memory_region_kind::guest_pagefile_section_view)
             {
                 i = this->reserved_regions_.erase(i);
                 continue;
@@ -551,6 +552,58 @@ namespace sogen
         return this->memory_->supports_host_memory_mapping() && !this->memory_->host_memory_mapping_requires_identity();
     }
 
+    std::unique_ptr<guest_section_backing> memory_manager::create_guest_section_backing(const size_t size)
+    {
+        return this->memory_->create_guest_section_backing(size);
+    }
+
+    bool memory_manager::map_guest_section_view(guest_section_backing& backing, const uint64_t offset, const uint64_t address,
+                                                const size_t size, const nt_memory_permission permissions)
+    {
+        if (size == 0 || address < MIN_ALLOCATION_ADDRESS || address >= MAX_ALLOCATION_END_EXCL || size > MAX_ALLOCATION_END_EXCL - address)
+        {
+            return false;
+        }
+
+        const auto entry = this->reserved_regions_.find(address);
+        const bool replaces_placeholder =
+            entry != this->reserved_regions_.end() && entry->second.kind == memory_region_kind::placeholder && entry->second.length == size;
+        if (!replaces_placeholder && this->overlaps_reserved_region(address, size))
+        {
+            return false;
+        }
+
+        reserved_region region{
+            .length = size, .initial_permission = permissions.flattened(), .kind = memory_region_kind::guest_pagefile_section_view};
+        region.committed_regions.emplace(address, committed_region{.length = size, .permissions = permissions});
+        decltype(this->reserved_regions_) pending;
+        auto mapping = pending.extract(pending.emplace(address, std::move(region)).first);
+        auto placeholder = replaces_placeholder ? this->reserved_regions_.extract(entry) : decltype(this->reserved_regions_)::node_type{};
+        const auto inserted = this->reserved_regions_.insert(std::move(mapping)).position;
+        const auto rollback = [&] {
+            this->reserved_regions_.erase(inserted);
+            if (placeholder)
+            {
+                this->reserved_regions_.insert(std::move(placeholder));
+            }
+        };
+        try
+        {
+            if (backing.map(offset, address, size, this->get_effective_permissions(permissions)))
+            {
+                this->update_layout_version();
+                return true;
+            }
+        }
+        catch (...)
+        {
+            rollback();
+            throw;
+        }
+        rollback();
+        return false;
+    }
+
     uint64_t memory_manager::allocate_placed_host_memory(const size_t size, const nt_memory_permission permissions,
                                                          const uint64_t highest_address,
                                                          const std::function<bool(void* host_address)>& place)
@@ -824,7 +877,7 @@ namespace sogen
             return false;
         }
 
-        const auto can_commit_section = entry->second.kind == memory_region_kind::pagefile_section_view ||
+        const auto can_commit_section = memory_region_policy::is_pagefile_section_kind(entry->second.kind) ||
                                         (allow_image_section && entry->second.kind == memory_region_kind::section_image);
         if (memory_region_policy::is_section_kind(entry->second.kind) && !can_commit_section)
         {

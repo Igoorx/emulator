@@ -34,6 +34,7 @@ namespace sogen
         host_reserved,
         placeholder,
         placeholder_backed_allocation,
+        guest_pagefile_section_view,
     };
 
     // This maps to the `basic_memory_region` struct defined in
@@ -126,6 +127,9 @@ namespace sogen
         uint64_t allocate_host_memory(size_t size, void* host_pointer, nt_memory_permission permissions,
                                       uint64_t highest_address = MAX_ALLOCATION_END_EXCL - 1);
         bool can_alias_host_memory_anywhere() const;
+        std::unique_ptr<guest_section_backing> create_guest_section_backing(size_t size) final;
+        bool map_guest_section_view(guest_section_backing& backing, uint64_t offset, uint64_t address, size_t size,
+                                    nt_memory_permission permissions);
         bool host_memory_can_stay_in_place() const override;
         // Maps host memory into the guest on backends that need it at a fixed host address (see
         // memory_interface::host_placement_address): picks a free guest range below highest_address, and place maps the
@@ -277,7 +281,12 @@ namespace sogen
         constexpr bool is_section_kind(const memory_region_kind kind)
         {
             return kind == memory_region_kind::pagefile_section_view || kind == memory_region_kind::file_section_view ||
-                   kind == memory_region_kind::section_image;
+                   kind == memory_region_kind::section_image || kind == memory_region_kind::guest_pagefile_section_view;
+        }
+
+        constexpr bool is_pagefile_section_kind(const memory_region_kind kind)
+        {
+            return kind == memory_region_kind::pagefile_section_view || kind == memory_region_kind::guest_pagefile_section_view;
         }
 
         constexpr bool is_mapped_memory_kind(const memory_region_kind kind)
@@ -293,6 +302,7 @@ namespace sogen
                 return MEM_IMAGE;
             case memory_region_kind::pagefile_section_view:
             case memory_region_kind::file_section_view:
+            case memory_region_kind::guest_pagefile_section_view:
                 return MEM_MAPPED;
             case memory_region_kind::mmio:
                 return MEM_MAPPED;
@@ -314,6 +324,7 @@ namespace sogen
             case memory_region_kind::section_image:
                 return 1 << 2;
             case memory_region_kind::pagefile_section_view:
+            case memory_region_kind::guest_pagefile_section_view:
                 return 1 << 3;
             case memory_region_kind::mmio:
                 return 1 << 4;

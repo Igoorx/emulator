@@ -942,7 +942,8 @@ namespace sogen
         return this->sections.granted_access_of(section_handle).value_or(section_entry->granted_access);
     }
 
-    uint64_t process_context::section_view_storage(section& section_entry, const bool can_alias_host_memory, const bool shareable)
+    uint64_t process_context::section_view_storage(section& section_entry, const bool can_alias_host_memory, const bool shareable,
+                                                   memory_manager* local_memory)
     {
         if (section_entry.view_storage_id != 0)
         {
@@ -951,12 +952,19 @@ namespace sogen
 
         const auto size = static_cast<size_t>(page_align_up(section_entry.maximum_size));
         if (!section_entry.file_name.empty() || size == 0 || section_entry.backing_address != 0 ||
-            section_entry.allocation_attributes == SEC_RESERVE || !can_alias_host_memory)
+            section_entry.allocation_attributes == SEC_RESERVE)
         {
             return 0;
         }
 
-        section_entry.view_storage_id = this->section_views.create_storage(size, shareable);
+        if (can_alias_host_memory)
+        {
+            section_entry.view_storage_id = this->section_views.create_storage(size, shareable);
+        }
+        else if (local_memory)
+        {
+            section_entry.view_storage_id = this->section_views.create_guest_storage(*local_memory, size);
+        }
         return section_entry.view_storage_id;
     }
 

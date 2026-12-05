@@ -53,7 +53,8 @@ namespace sogen::test
                 return output.read();
             }
 
-            NTSTATUS try_map_view(const handle section, uint64_t& address, const uint64_t offset = 0, const uint64_t size = 0)
+            NTSTATUS try_map_view(const handle section, uint64_t& address, const uint64_t offset = 0, const uint64_t size = 0,
+                                  const ULONG protection = PAGE_READWRITE)
             {
                 const emulator_object<uint64_t> base_address{this->emu->memory, this->storage + 0x200};
                 const emulator_object<EMULATOR_CAST(EmulatorTraits<Emu64>::SIZE_T, SIZE_T)> view_size{this->emu->memory,
@@ -64,7 +65,7 @@ namespace sogen::test
                 section_offset.write(LARGE_INTEGER{.QuadPart = static_cast<int64_t>(offset)});
 
                 const auto status = syscalls::handle_NtMapViewOfSection(this->context(), section, CURRENT_PROCESS, base_address, 0, 0,
-                                                                        section_offset, view_size, ViewUnmap, 0, PAGE_READWRITE);
+                                                                        section_offset, view_size, ViewUnmap, 0, protection);
                 address = base_address.read();
                 return status;
             }
@@ -126,6 +127,32 @@ namespace sogen::test
         // An unaligned address is rounded down to the taken range, and the view is refused rather than moved.
         uint64_t taken = base + 0x1234;
         EXPECT_EQ(STATUS_CONFLICTING_ADDRESSES, this->try_map_view(section, taken));
+    }
+
+    TEST_F(SectionViewLifetimeTest, GuestBackedViewsShareFramesAndRetainTheirPermissions)
+    {
+        auto backing_probe = this->emu->memory.create_guest_section_backing(section_size);
+        if (!backing_probe)
+        {
+            GTEST_SKIP() << "The backend does not provide guest-owned section backing";
+        }
+
+        const auto section = this->create_section();
+        const auto writer = this->map_view(section, 0, section_size);
+        uint64_t reader{};
+        ASSERT_EQ(STATUS_SUCCESS, this->try_map_view(section, reader, 0, section_size, PAGE_READONLY));
+        ASSERT_NE(writer, reader);
+        ASSERT_EQ(nt_memory_permission{memory_permission::read_write}, this->emu->memory.get_region_info(writer).permissions);
+        ASSERT_EQ(nt_memory_permission{memory_permission::read}, this->emu->memory.get_region_info(reader).permissions);
+        EXPECT_EQ(1 << 3, memory_region_policy::to_memory_region_information_type(this->emu->memory.get_region_info(reader).kind));
+
+        this->emu->memory.write_memory<uint32_t>(writer, 0x600df00d);
+        EXPECT_EQ(0x600df00du, this->emu->memory.read_memory<uint32_t>(reader));
+
+        ASSERT_EQ(STATUS_SUCCESS, syscalls::handle_NtClose(this->context(), section));
+        ASSERT_EQ(STATUS_SUCCESS, syscalls::handle_NtUnmapViewOfSection(this->context(), CURRENT_PROCESS, writer));
+        EXPECT_EQ(0x600df00du, this->emu->memory.read_memory<uint32_t>(reader));
+        ASSERT_EQ(STATUS_SUCCESS, syscalls::handle_NtUnmapViewOfSection(this->context(), CURRENT_PROCESS, reader));
     }
 
     TEST_F(SectionViewLifetimeTest, BackingIsReleasedWithTheLastViewOnly)

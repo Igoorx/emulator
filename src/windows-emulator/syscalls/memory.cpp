@@ -663,7 +663,7 @@ namespace sogen
 
                 const auto region_info = c.win_emu.memory.get_region_info(reset_base);
                 const auto is_valid_kind = region_info.kind == memory_region_kind::private_allocation ||
-                                           region_info.kind == memory_region_kind::pagefile_section_view ||
+                                           memory_region_policy::is_pagefile_section_kind(region_info.kind) ||
                                            c.proc.section_views.contains(reset_base, reset_size);
                 if (!region_info.is_reserved || !is_valid_kind || region_info.allocation_base > reset_base)
                 {

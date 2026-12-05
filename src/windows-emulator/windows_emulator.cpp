@@ -3340,7 +3340,7 @@ namespace sogen
         this->process.deserialize(buffer, restored_thread);
         this->vcpus_[0]->set_active_thread(restored_thread);
         this->idle_secondary_vcpus();
-        this->process.section_views.deserialize(buffer);
+        this->process.section_views.deserialize(buffer, this->memory);
         this->process.restore_after_state_restore(*this);
         this->initialize_process_manager();
         this->thread_stacks_committed_in_full_ = false;
@@ -3542,7 +3542,7 @@ namespace sogen
         this->process.deserialize(buffer, restored_thread);
         this->vcpus_[0]->set_active_thread(restored_thread);
         this->idle_secondary_vcpus();
-        this->process.section_views.deserialize(buffer);
+        this->process.section_views.deserialize(buffer, this->memory);
         this->process.restore_after_state_restore(*this);
         this->initialize_process_manager();
         this->thread_stacks_committed_in_full_ = false;

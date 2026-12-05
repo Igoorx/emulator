@@ -78,6 +78,10 @@ namespace sogen
         v64_cpu_bridge& operator=(const v64_cpu_bridge&) = delete;
 
         bool map(uint64_t address, uint64_t length, v64_memory_protection protection);
+        uint32_t create_backing(uint64_t length);
+        void release_backing(uint32_t backing) noexcept;
+        bool map_backing(uint32_t backing, uint64_t offset, uint64_t address, uint64_t length, v64_memory_protection protection);
+        void copy_backing(uint32_t backing, uint64_t offset, void* bytes, size_t length, bool write) const;
         bool map_mmio(uint64_t address, uint64_t length, mmio_read_callback read, mmio_write_callback write);
         bool protect(uint64_t address, uint64_t length, v64_memory_protection protection);
         bool unmap(uint64_t address, uint64_t length);

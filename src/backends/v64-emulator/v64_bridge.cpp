@@ -41,6 +41,25 @@ namespace sogen
             return sogenV64.call(handle, cpu => mapped = cpu.map(address, length, protection)) && Number(mapped);
         });
 
+        EM_JS(uint32_t, sogen_v64_create_backing, (int handle, uint64_t length), {
+            let backing;
+            return sogenV64.call(handle, cpu => backing = cpu.createBacking(length)) ? backing : 0;
+        });
+
+        EM_JS(void, sogen_v64_release_backing, (int handle, uint32_t backing), {
+            sogenV64.call(handle, cpu => cpu.releaseBacking(backing));
+        });
+
+        EM_JS(int, sogen_v64_map_backing,
+              (int handle, uint32_t backing, uint64_t offset, uint64_t address, uint64_t length, uint32_t protection), {
+            let mapped;
+            return sogenV64.call(handle, cpu => mapped = cpu.mapBacking(backing, offset, address, length, protection)) && Number(mapped);
+        });
+
+        EM_JS(int, sogen_v64_copy_backing, (int handle, uint32_t backing, uint64_t offset, void* bytes, uint32_t length, int write), {
+            return sogenV64.call(handle, cpu => cpu.copyBacking(backing, offset, sogenV64.bytes(bytes, length), Boolean(write)));
+        });
+
         EM_JS(int, sogen_v64_map_mmio, (int handle, uint64_t address, uint64_t length), {
             let mapped;
             return sogenV64.call(handle, cpu => mapped = cpu.mapMmio(address, length)) && Number(mapped);
@@ -188,6 +207,29 @@ namespace sogen
     bool v64_cpu_bridge::map(const uint64_t address, const uint64_t length, const v64_memory_protection protection)
     {
         return sogen_v64_map(this->handle_, address, length, static_cast<uint32_t>(protection)) != 0;
+    }
+
+    uint32_t v64_cpu_bridge::create_backing(const uint64_t length)
+    {
+        return sogen_v64_create_backing(this->handle_, length);
+    }
+
+    void v64_cpu_bridge::release_backing(const uint32_t backing) noexcept
+    {
+        sogen_v64_release_backing(this->handle_, backing);
+    }
+
+    bool v64_cpu_bridge::map_backing(const uint32_t backing, const uint64_t offset, const uint64_t address, const uint64_t length,
+                                     const v64_memory_protection protection)
+    {
+        return sogen_v64_map_backing(this->handle_, backing, offset, address, length, static_cast<uint32_t>(protection)) != 0;
+    }
+
+    void v64_cpu_bridge::copy_backing(const uint32_t backing, const uint64_t offset, void* bytes, const size_t length,
+                                      const bool write) const
+    {
+        check_status(sogen_v64_copy_backing(this->handle_, backing, offset, bytes, transfer_length(length), write),
+                     "v64 section backing transfer failed");
     }
 
     bool v64_cpu_bridge::map_mmio(const uint64_t address, const uint64_t length, mmio_read_callback read, mmio_write_callback write)

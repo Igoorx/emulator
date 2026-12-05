@@ -14,11 +14,25 @@ namespace sogen
         return this->adopt_storage(shareable ? utils::shared_host_buffer::create_named(size) : utils::shared_host_buffer{size});
     }
 
+    uint64_t section_view_manager::create_guest_storage(memory_manager& memory, const size_t size)
+    {
+        auto backing = memory.create_guest_section_backing(size);
+        if (!backing)
+        {
+            return 0;
+        }
+        const auto id = this->next_storage_id_++;
+        this->storages_.emplace(id, storage{.guest = std::move(backing), .size = size, .references = 1});
+        return id;
+    }
+
     uint64_t section_view_manager::adopt_storage(utils::shared_host_buffer memory)
     {
         const auto id = this->next_storage_id_++;
+        const auto size = memory.size();
         this->storages_.emplace(id, storage{
                                         .memory = std::move(memory),
+                                        .size = size,
                                         .references = 1,
                                     });
         return id;
@@ -40,14 +54,20 @@ namespace sogen
 
     size_t section_view_manager::storage_size(const uint64_t storage_id) const
     {
-        const auto* memory = this->storage_memory(storage_id);
-        return memory ? memory->size() : 0;
+        const auto entry = this->storages_.find(storage_id);
+        return entry == this->storages_.end() ? 0 : entry->second.size;
+    }
+
+    bool section_view_manager::uses_guest_backing(const uint64_t storage_id) const
+    {
+        const auto entry = this->storages_.find(storage_id);
+        return entry != this->storages_.end() && entry->second.guest != nullptr;
     }
 
     const utils::shared_host_buffer* section_view_manager::storage_memory(const uint64_t storage_id) const
     {
         const auto entry = this->storages_.find(storage_id);
-        return entry == this->storages_.end() ? nullptr : &entry->second.memory;
+        return entry == this->storages_.end() || entry->second.guest ? nullptr : &entry->second.memory;
     }
 
     uint64_t section_view_manager::map_view(memory_manager& memory, const uint64_t storage_id, const uint64_t offset, const size_t size,
@@ -55,13 +75,11 @@ namespace sogen
                                             const uint64_t requested_address)
     {
         const auto entry = this->storages_.find(storage_id);
-        if (entry == this->storages_.end() || size == 0 || offset > entry->second.memory.size() ||
-            size > entry->second.memory.size() - offset)
+        if (entry == this->storages_.end() || size == 0 || offset > entry->second.size || size > entry->second.size - offset)
         {
             return 0;
         }
 
-        auto* const host_pointer = entry->second.memory.data() + offset;
         uint64_t address = requested_address;
         if (address != 0 && (address < MIN_ALLOCATION_ADDRESS || address >= MAX_ALLOCATION_END_EXCL ||
                              size > MAX_ALLOCATION_END_EXCL - address || address + size - 1 > highest_address))
@@ -69,15 +87,30 @@ namespace sogen
             return 0;
         }
 
-        if (address == 0)
+        if (auto& backing = entry->second.guest)
         {
-            address = memory.allocate_host_memory(size, host_pointer, permissions, highest_address);
+            if (address == 0)
+            {
+                address = memory.find_free_allocation_base(size, 0, ALLOCATION_GRANULARITY, MIN_ALLOCATION_ADDRESS, highest_address);
+            }
+            if (!address || !memory.map_guest_section_view(*backing, offset, address, size, permissions))
+            {
+                return 0;
+            }
         }
-        else if (memory.get_region_kind(address) == memory_region_kind::placeholder
-                     ? !memory.replace_placeholder_with_host_memory(address, size, host_pointer, permissions)
-                     : !memory.allocate_host_memory_at(address, size, host_pointer, permissions))
+        else
         {
-            address = 0;
+            auto* const host_pointer = entry->second.memory.data() + offset;
+            if (address == 0)
+            {
+                address = memory.allocate_host_memory(size, host_pointer, permissions, highest_address);
+            }
+            else if (memory.get_region_kind(address) == memory_region_kind::placeholder
+                         ? !memory.replace_placeholder_with_host_memory(address, size, host_pointer, permissions)
+                         : !memory.allocate_host_memory_at(address, size, host_pointer, permissions))
+            {
+                return 0;
+            }
         }
 
         if (address == 0)
@@ -150,17 +183,27 @@ namespace sogen
     {
         buffer.write(this->next_storage_id_);
         buffer.write(this->storages_.size());
+        std::vector<uint8_t> transfer(snapshot_block_size);
         for (const auto& [id, stored] : this->storages_)
         {
             buffer.write(id);
             buffer.write(stored.references);
-            buffer.write(stored.memory.size());
+            buffer.write(stored.size);
+            const auto read_block = [&](const size_t offset) -> std::span<const uint8_t> {
+                const auto length = std::min(snapshot_block_size, stored.size - offset);
+                if (!stored.guest)
+                {
+                    return {stored.memory.data() + offset, length};
+                }
+                auto block = std::span(transfer).first(length);
+                stored.guest->read(offset, block);
+                return block;
+            };
 
             std::vector<uint64_t> written_blocks{};
-            for (size_t offset = 0; offset < stored.memory.size(); offset += snapshot_block_size)
+            for (size_t offset = 0; offset < stored.size; offset += snapshot_block_size)
             {
-                const auto block = std::span(stored.memory.data() + offset, std::min(snapshot_block_size, stored.memory.size() - offset));
-                if (std::ranges::any_of(block, [](const uint8_t value) { return value != 0; }))
+                if (std::ranges::any_of(read_block(offset), [](const uint8_t value) { return value != 0; }))
                 {
                     written_blocks.push_back(offset);
                 }
@@ -169,8 +212,8 @@ namespace sogen
             buffer.write_vector(written_blocks);
             for (const auto offset : written_blocks)
             {
-                buffer.write(stored.memory.data() + offset,
-                             std::min(snapshot_block_size, stored.memory.size() - static_cast<size_t>(offset)));
+                const auto block = read_block(static_cast<size_t>(offset));
+                buffer.write(block.data(), block.size());
             }
         }
 
@@ -181,13 +224,14 @@ namespace sogen
         }
     }
 
-    void section_view_manager::deserialize(utils::buffer_deserializer& buffer)
+    void section_view_manager::deserialize(utils::buffer_deserializer& buffer, memory_manager& memory)
     {
         this->views_.clear();
         this->storages_.clear();
 
         buffer.read(this->next_storage_id_);
         const auto storage_count = buffer.read<size_t>();
+        std::vector<uint8_t> transfer(snapshot_block_size);
         for (size_t i = 0; i < storage_count; ++i)
         {
             const auto id = buffer.read<uint64_t>();
@@ -195,7 +239,15 @@ namespace sogen
             const auto size = buffer.read<size_t>();
 
             auto& stored = this->storages_[id];
-            stored.memory = utils::shared_host_buffer{size};
+            stored.size = size;
+            if (size != 0)
+            {
+                stored.guest = memory.create_guest_section_backing(size);
+            }
+            if (!stored.guest)
+            {
+                stored.memory = utils::shared_host_buffer{size};
+            }
             stored.references = references;
 
             for (const auto offset : buffer.read_vector<uint64_t>())
@@ -204,7 +256,16 @@ namespace sogen
                 {
                     throw std::runtime_error("Saved section memory block lies outside its section");
                 }
-                buffer.read(stored.memory.data() + offset, std::min(snapshot_block_size, static_cast<size_t>(size - offset)));
+                const auto length = std::min(snapshot_block_size, static_cast<size_t>(size - offset));
+                if (stored.guest)
+                {
+                    buffer.read(transfer.data(), length);
+                    stored.guest->write(offset, std::span(transfer).first(length));
+                }
+                else
+                {
+                    buffer.read(stored.memory.data() + offset, length);
+                }
             }
         }
 
@@ -226,8 +287,8 @@ namespace sogen
         for (const auto& mapped : this->views_ | std::views::values)
         {
             const auto stored = this->storages_.find(mapped.storage_id);
-            if (stored == this->storages_.end() || mapped.size == 0 || mapped.offset > stored->second.memory.size() ||
-                mapped.size > stored->second.memory.size() - mapped.offset)
+            if (stored == this->storages_.end() || mapped.size == 0 || mapped.offset > stored->second.size ||
+                mapped.size > stored->second.size - mapped.offset)
             {
                 throw std::runtime_error("Section view does not fit its saved section memory");
             }
@@ -239,8 +300,11 @@ namespace sogen
         for (const auto& [address, mapped] : this->views_)
         {
             const auto& stored = this->storages_.at(mapped.storage_id);
-            if (!memory.allocate_host_memory_at(address, static_cast<size_t>(mapped.size), stored.memory.data() + mapped.offset,
-                                                mapped.permissions))
+            const auto size = static_cast<size_t>(mapped.size);
+            const auto restored =
+                stored.guest ? memory.map_guest_section_view(*stored.guest, mapped.offset, address, size, mapped.permissions)
+                             : memory.allocate_host_memory_at(address, size, stored.memory.data() + mapped.offset, mapped.permissions);
+            if (!restored)
             {
                 throw std::runtime_error("Cannot restore a section view at its saved address");
             }

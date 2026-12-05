@@ -520,7 +520,7 @@ namespace sogen
                                            const emulator_object<LARGE_INTEGER> section_offset,
                                            const emulator_object<EMULATOR_CAST(EmulatorTraits<Emu64>::SIZE_T, SIZE_T)> view_size,
                                            const SECTION_INHERIT /*inherit_disposition*/, const ULONG allocation_type,
-                                           const ULONG /*win32_protect*/)
+                                           const ULONG win32_protect)
         {
             if (!c.proc.is_current_process_handle(process_handle))
             {
@@ -657,7 +657,7 @@ namespace sogen
                 try
                 {
                     c.proc.section_view_storage(*section_entry, c.win_emu.memory.can_alias_host_memory_anywhere(),
-                                                c.win_emu.processes() != nullptr);
+                                                c.win_emu.processes() != nullptr, &c.win_emu.memory);
                 }
                 catch (const std::bad_alloc&)
                 {
@@ -666,7 +666,22 @@ namespace sogen
 
                 if (section_entry->view_storage_id != 0)
                 {
-                    return map_section_storage_view(c, *section_entry, static_cast<uint64_t>(offset), protection, highest_address,
+                    auto view_protection = protection;
+                    if (c.proc.section_views.uses_guest_backing(section_entry->view_storage_id))
+                    {
+                        const auto requested = try_map_nt_to_emulator_protection(win32_protect);
+                        const auto access = win32_protect & 0xff;
+                        if (!requested || access == PAGE_WRITECOPY || access == PAGE_EXECUTE_WRITECOPY)
+                        {
+                            return STATUS_INVALID_PAGE_PROTECTION;
+                        }
+                        if ((requested->common & protection.common) != requested->common)
+                        {
+                            return STATUS_SECTION_PROTECTION;
+                        }
+                        view_protection = *requested;
+                    }
+                    return map_section_storage_view(c, *section_entry, static_cast<uint64_t>(offset), view_protection, highest_address,
                                                     base_address, view_size, allocation_type);
                 }
 

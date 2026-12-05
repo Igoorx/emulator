@@ -8,6 +8,8 @@
 #include <vector>
 #include <functional>
 #include <limits>
+#include <memory>
+#include <span>
 #include <stdexcept>
 
 #include "memory_permission.hpp"
@@ -37,6 +39,15 @@ namespace sogen
     class memory_manager;
     class posix_memory_manager;
 
+    class EMULATOR_INTERFACE guest_section_backing
+    {
+      public:
+        virtual ~guest_section_backing() = default;
+        virtual bool map(uint64_t offset, uint64_t address, size_t size, memory_permission permissions) = 0;
+        virtual void read(uint64_t offset, std::span<uint8_t> bytes) const = 0;
+        virtual void write(uint64_t offset, std::span<uint8_t> bytes) = 0;
+    };
+
     class EMULATOR_INTERFACE memory_interface
     {
       public:
@@ -64,6 +75,11 @@ namespace sogen
         virtual bool supports_host_memory_mapping() const
         {
             return false;
+        }
+
+        virtual std::unique_ptr<guest_section_backing> create_guest_section_backing(size_t /*size*/)
+        {
+            return {};
         }
 
         virtual bool host_memory_mapping_requires_identity() const

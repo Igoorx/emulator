@@ -484,6 +484,49 @@ namespace sogen::v64
                 }
             }
 
+            class section_backing final : public guest_section_backing
+            {
+              public:
+                section_backing(v64_cpu_bridge& cpu, const size_t size)
+                    : cpu_(cpu),
+                      backing_(cpu.create_backing(size))
+                {
+                    if (this->backing_ == 0)
+                    {
+                        throw std::bad_alloc{};
+                    }
+                }
+
+                ~section_backing() override
+                {
+                    this->cpu_.release_backing(this->backing_);
+                }
+
+                bool map(const uint64_t offset, const uint64_t address, const size_t size, const memory_permission permissions) override
+                {
+                    return this->cpu_.map_backing(this->backing_, offset, address, size, static_cast<v64_memory_protection>(permissions));
+                }
+
+                void read(const uint64_t offset, const std::span<uint8_t> bytes) const override
+                {
+                    this->cpu_.copy_backing(this->backing_, offset, bytes.data(), bytes.size(), false);
+                }
+
+                void write(const uint64_t offset, const std::span<uint8_t> bytes) override
+                {
+                    this->cpu_.copy_backing(this->backing_, offset, bytes.data(), bytes.size(), true);
+                }
+
+              private:
+                v64_cpu_bridge& cpu_;
+                uint32_t backing_;
+            };
+
+            std::unique_ptr<guest_section_backing> create_guest_section_backing(const size_t size) override
+            {
+                return std::make_unique<section_backing>(this->cpu_, size);
+            }
+
             void map_memory(const uint64_t address, const size_t size, const memory_permission permissions) override
             {
                 require(cpu_.map(address, size, static_cast<v64_memory_protection>(permissions)), "v64 guest mapping failed");
