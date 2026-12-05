@@ -97,7 +97,7 @@ namespace sogen::test
         EXPECT_EQ(machine->get_name(), "v64");
         EXPECT_FALSE(machine->supports_instruction_counting());
         EXPECT_FALSE(machine->supports_global_memory_execution_hooks());
-        EXPECT_THROW(machine->notify_process_bitness(true), std::runtime_error);
+        EXPECT_NO_THROW(machine->notify_process_bitness(true));
 
         constexpr uint64_t code = 0x700000000000;
         constexpr uint64_t gdt = code + 0x1000;

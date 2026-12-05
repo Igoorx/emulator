@@ -226,11 +226,6 @@ namespace sogen::v64
                 return violation_;
             }
 
-            void notify_process_bitness(const bool wow64) override
-            {
-                require(!wow64, "v64 supports only x64 Windows guests");
-            }
-
             void stop() override
             {
                 stopped_ = true;
