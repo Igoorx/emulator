@@ -2,6 +2,7 @@
 #include <platform/ui_backend.hpp>
 
 #ifdef OS_EMSCRIPTEN
+#include <chrono>
 #include <emscripten.h>
 
 namespace sogen
@@ -291,6 +292,18 @@ namespace sogen
                 this->sink_ = std::move(sink);
             }
 
+            bool should_pump_events() override
+            {
+                const auto now = std::chrono::steady_clock::now();
+                if (now < this->next_pump_)
+                {
+                    return false;
+                }
+
+                this->next_pump_ = now + std::chrono::milliseconds{16};
+                return true;
+            }
+
             void pump_events() override
             {
                 this->drain_events();
@@ -385,6 +398,7 @@ namespace sogen
             }
 
             event_sink sink_{};
+            std::chrono::steady_clock::time_point next_pump_{};
         };
     }
 

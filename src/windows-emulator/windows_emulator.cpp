@@ -2187,7 +2187,10 @@ namespace sogen
         while (!this->should_stop)
         {
             lock.unlock();
-            this->ui_backend_->pump_events();
+            if (this->ui_backend_->should_pump_events())
+            {
+                this->ui_backend_->pump_events();
+            }
             this->debugger_.run_pending_tasks(vcpu.cpu.index());
             lock.lock();
 
